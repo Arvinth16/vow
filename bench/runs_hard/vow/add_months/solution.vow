@@ -1,0 +1,82 @@
+fn is_leap(y: Int) -> Bool
+  ensures y % 400 == 0 ==> result
+  ensures (y % 100 == 0 && y % 400 != 0) ==> !result
+  ensures y % 100 != 0 ==> result == (y % 4 == 0)
+  example is_leap(2024) == true
+  example is_leap(1900) == false
+  example is_leap(2000) == true
+  example is_leap(2023) == false
+{
+  (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: Int, m: Int) -> Int
+  requires 1 <= m && m <= 12
+  ensures 28 <= result && result <= 31
+  ensures m == 2 && is_leap(y) ==> result == 29
+  ensures m == 2 && !is_leap(y) ==> result == 28
+  ensures (m == 4 || m == 6 || m == 9 || m == 11) ==> result == 30
+  ensures (m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12) ==> result == 31
+  example days_in_month(2024, 2) == 29
+  example days_in_month(2023, 2) == 28
+  example days_in_month(2023, 4) == 30
+  example days_in_month(2023, 12) == 31
+  example days_in_month(2023, 1) == 31
+  example days_in_month(2023, 3) == 31
+  example days_in_month(2023, 5) == 31
+  example days_in_month(2023, 6) == 30
+  example days_in_month(2023, 7) == 31
+  example days_in_month(2023, 8) == 31
+  example days_in_month(2023, 9) == 30
+  example days_in_month(2023, 10) == 31
+  example days_in_month(2023, 11) == 30
+  example days_in_month(4, 1) == 31
+  example days_in_month(6, 1) == 31
+  example days_in_month(9, 1) == 31
+  example days_in_month(11, 1) == 31
+{
+  if m == 2 {
+    if is_leap(y) { 29 } else { 28 }
+  } else if m == 4 || m == 6 || m == 9 || m == 11 {
+    30
+  } else {
+    31
+  }
+}
+
+fn add_months(year: Int, month: Int, day: Int, k: Int) -> List[Int]
+  requires 1900 <= year && year <= 2100
+  requires 1 <= month && month <= 12
+  requires 1 <= day && day <= days_in_month(year, month)
+  requires -40 <= k && k <= 40
+  ensures len(result) == 3
+  ensures result[1] >= 1 && result[1] <= 12
+  ensures result[0] * 12 + (result[1] - 1) == year * 12 + (month - 1) + k
+  ensures result[2] >= 1 && result[2] <= days_in_month(result[0], result[1])
+  ensures result[2] == min(day, days_in_month(result[0], result[1]))
+  example add_months(2024, 1, 31, 1) == [2024, 2, 29]
+  example add_months(2023, 1, 31, 1) == [2023, 2, 28]
+  example add_months(2024, 3, 15, -15) == [2022, 12, 15]
+  example add_months(2024, 5, 31, 0) == [2024, 5, 31]
+  example add_months(2023, 12, 31, 2) == [2024, 2, 29]
+  example add_months(2023, 1, 15, -1) == [2022, 12, 15]
+  example add_months(2023, 11, 30, 1) == [2023, 12, 30]
+  example add_months(2023, 12, 31, 12) == [2024, 12, 31]
+  example add_months(1900, 1, 31, 25) == [1902, 2, 28]
+  example add_months(2000, 3, 31, -1) == [2000, 2, 29]
+  example add_months(2100, 3, 31, -1) == [2100, 2, 28]
+  example add_months(2023, 3, 31, 1) == [2023, 4, 30]
+{
+  let t = year * 12 + (month - 1) + k
+  let ny = t / 12
+  let nm = t % 12 + 1
+  assert 1 <= nm && nm <= 12
+  let dim = days_in_month(ny, nm)
+  assert 28 <= dim
+  let nd = if day < dim { day } else { dim }
+  assert 1 <= nd && nd <= dim
+  assert nd == min(day, dim)
+  let r = [ny, nm, nd]
+  assert r[2] == nd && r[0] == ny && r[1] == nm
+  r
+}

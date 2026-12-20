@@ -1,0 +1,43 @@
+// Token-bucket rate limiter. Token amounts are kept in milli-tokens (1 token = 1000)
+// so fractional refills stay exact in integer arithmetic.
+// Refill between requests t_prev and t is (t - t_prev) * refill_per_sec / 1000 tokens,
+// which is (t - t_prev) * refill_per_sec milli-tokens.
+
+/// Simulate a token-bucket rate limiter; true for each request that is allowed.
+fn token_bucket(capacity: Int, refill_per_sec: Int, times: List[Int], costs: List[Int]) -> List[Bool]
+  requires capacity >= 1
+  requires refill_per_sec >= 0
+  requires len(times) == len(costs)
+  requires forall i in range(0, len(costs)): costs[i] >= 0
+  requires forall i in range(0, len(times) - 1): times[i] <= times[i + 1]
+  ensures len(result) == len(times)
+  example token_bucket(2, 1, [0, 0, 0, 1000], [1, 1, 1, 1]) == [true, true, false, true]
+  example token_bucket(3, 2, [0, 500, 750], [3, 1, 1]) == [true, true, false]
+  example token_bucket(1, 0, [], []) == []
+  example token_bucket(1, 1000, [0, 1], [1, 1]) == [true, true]
+  example token_bucket(5, 1, [0, 10], [5, 1]) == [true, false]
+  example token_bucket(1, 1, [0, 999], [1, 1]) == [true, false]
+{
+  var level = capacity * 1000
+  var out: List[Bool] = []
+  var i = 0
+  while i < len(times)
+    invariant 0 <= i && i <= len(times)
+    invariant len(out) == i
+    invariant 0 <= level && level <= capacity * 1000
+    decreases len(times) - i
+  {
+    let t = times[i]
+    let gained = if i == 0 { 0 } else { (t - times[i - 1]) * refill_per_sec }
+    level = min(capacity * 1000, level + gained)
+    let need = costs[i] * 1000
+    if level >= need {
+      level = level - need
+      out = push(out, true)
+    } else {
+      out = push(out, false)
+    }
+    i += 1
+  }
+  out
+}

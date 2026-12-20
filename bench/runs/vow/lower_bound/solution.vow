@@ -1,0 +1,29 @@
+/// Smallest index i with xs[i] >= target, or len(xs) if none.
+fn lower_bound(xs: List[Int], target: Int) -> Int
+  requires is_sorted(xs)
+  ensures 0 <= result && result <= len(xs)
+  ensures forall i in range(0, result): xs[i] < target
+  ensures result < len(xs) ==> xs[result] >= target
+  example lower_bound([1, 2, 2, 3], 2) == 1
+  example lower_bound([1, 2, 3], 4) == 3
+  example lower_bound([], 5) == 0
+  example lower_bound([1, 2, 3], 0) == 0
+  example lower_bound([2, 2, 2], 2) == 0
+{
+  var lo = 0
+  var hi = len(xs)
+  while lo < hi
+    invariant 0 <= lo && lo <= hi && hi <= len(xs)
+    invariant forall i in range(0, lo): xs[i] < target
+    invariant forall i in range(hi, len(xs)): xs[i] >= target
+    decreases hi - lo
+  {
+    let mid = lo + (hi - lo) / 2
+    if xs[mid] < target {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}

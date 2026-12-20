@@ -1,0 +1,85 @@
+/// Zero-pad to exactly two digits.
+fn pad2(n: Int) -> Str
+  requires 0 <= n && n < 100
+  ensures len(result) == 2
+  ensures n < 10 ==> result == "0" ++ to_str(n)
+  ensures n >= 10 ==> result == to_str(n)
+  example pad2(5) == "05"
+  example pad2(0) == "00"
+  example pad2(99) == "99"
+{
+  if n < 10 {
+    "0" ++ to_str(n)
+  } else {
+    to_str(n)
+  }
+}
+
+/// Zero-pad to exactly three digits.
+fn pad3(n: Int) -> Str
+  requires 0 <= n && n < 1000
+  ensures len(result) == 3
+  ensures n < 10 ==> result == "00" ++ to_str(n)
+  ensures n >= 10 && n < 100 ==> result == "0" ++ to_str(n)
+  ensures n >= 100 ==> result == to_str(n)
+  example pad3(5) == "005"
+  example pad3(50) == "050"
+  example pad3(500) == "500"
+  example pad3(9) == "009"
+  example pad3(10) == "010"
+  example pad3(99) == "099"
+  example pad3(100) == "100"
+  example pad3(999) == "999"
+{
+  if n < 10 {
+    "00" ++ to_str(n)
+  } else if n < 100 {
+    "0" ++ to_str(n)
+  } else {
+    to_str(n)
+  }
+}
+
+/// Decimal digits of n with a comma between each group of three.
+fn group(n: Int) -> Str
+  requires n >= 0
+  ensures replace(result, ",", "") == to_str(n)
+  ensures n < 1000 ==> result == to_str(n)
+  ensures n >= 1000 ==> contains(chars(result), ",")
+  example group(0) == "0"
+  example group(999) == "999"
+  example group(1000) == "1,000"
+  example group(1234567) == "1,234,567"
+  example group(1000000) == "1,000,000"
+  decreases n
+{
+  if n < 1000 {
+    to_str(n)
+  } else {
+    group(n / 1000) ++ "," ++ pad3(n % 1000)
+  }
+}
+
+/// Amount in cents as "-1,234.56".
+fn format_cents(cents: Int) -> Str
+  ensures cents >= 0 ==> result == group(cents / 100) ++ "." ++ pad2(cents % 100)
+  ensures cents < 0 ==> result == "-" ++ group((-cents) / 100) ++ "." ++ pad2((-cents) % 100)
+  ensures starts_with(result, "-") == (cents < 0)
+  ensures len(result) >= 4
+  example format_cents(0) == "0.00"
+  example format_cents(-5) == "-0.05"
+  example format_cents(-1) == "-0.01"
+  example format_cents(5) == "0.05"
+  example format_cents(99) == "0.99"
+  example format_cents(100) == "1.00"
+  example format_cents(100000) == "1,000.00"
+  example format_cents(99999) == "999.99"
+  example format_cents(-123456789) == "-1,234,567.89"
+  example format_cents(-100000) == "-1,000.00"
+{
+  if cents < 0 {
+    "-" ++ group((-cents) / 100) ++ "." ++ pad2((-cents) % 100)
+  } else {
+    group(cents / 100) ++ "." ++ pad2(cents % 100)
+  }
+}

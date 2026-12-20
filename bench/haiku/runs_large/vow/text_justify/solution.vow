@@ -1,0 +1,108 @@
+/// Build a string of exactly n spaces.
+fn spaces(n: Nat) -> Str
+  ensures len(result) == n
+{
+  var acc = ""
+  var k = 0
+  while k < n
+    invariant 0 <= k && k <= n && len(acc) == k
+    decreases n - k
+  {
+    acc = acc ++ " "
+    k += 1
+  }
+  acc
+}
+
+/// Total number of letters in words[s..e).
+fn letters(words: List[Str], s: Int, e: Int) -> Int
+  requires 0 <= s && s <= e && e <= len(words)
+  ensures result >= 0
+  ensures e == s + 1 ==> result == len(words[s])
+  decreases e - s
+{
+  if s == e {
+    0
+  } else {
+    len(words[e - 1]) + letters(words, s, e - 1)
+  }
+}
+
+/// Join words[s..e) with gaps: gap g (0-based) gets base spaces, plus one extra
+/// for the first `extra` gaps.
+fn join_with(words: List[Str], s: Int, e: Int, base: Int, extra: Int) -> Str
+  requires 0 <= s && s < e && e <= len(words)
+  requires 0 <= base && 0 <= extra && extra < e - s
+  ensures len(result) == letters(words, s, e) + (e - s - 1) * base + extra
+  example join_with(["ab", "cd", "e"], 0, 3, 1, 0) == "ab cd e"
+  example join_with(["ab", "cd", "e"], 0, 3, 2, 1) == "ab   cd  e"
+  example join_with(["x"], 0, 1, 3, 0) == "x"
+{
+  var acc = words[s]
+  var j = s + 1
+  var spent = 0
+  while j < e
+    invariant s + 1 <= j && j <= e
+    invariant spent >= 0
+    invariant len(acc) == letters(words, s, j) + spent
+    invariant spent == (j - s - 1) * base + (if j - s - 1 < extra { j - s - 1 } else { extra })
+    decreases e - j
+  {
+    let g = j - s - 1
+    let size = if g < extra { base + 1 } else { base }
+    acc = acc ++ spaces(size) ++ words[j]
+    spent += size
+    j += 1
+  }
+  acc
+}
+
+/// One output line of exactly `width` characters. Lines that are last, or hold a
+/// single word, are left-justified; other lines are fully justified.
+fn justify_line(words: List[Str], s: Int, e: Int, width: Int) -> Str
+  requires 0 <= s && s < e && e <= len(words)
+  requires letters(words, s, e) + (e - s - 1) <= width
+  ensures len(result) == width
+{
+  let gaps = e - s - 1
+  let slack = width - letters(words, s, e)
+  let pad = slack - gaps
+  if e == len(words) || gaps == 0 {
+    join_with(words, s, e, 1, 0) ++ spaces(pad)
+  } else {
+    join_with(words, s, e, slack / gaps, slack % gaps)
+  }
+}
+
+/// Fully justify words into lines of exactly `width` characters (greedy packing).
+fn text_justify(words: List[Str], width: Int) -> List[Str]
+  requires width >= 1
+  requires forall i in range(0, len(words)): len(words[i]) >= 1 && len(words[i]) <= width
+  ensures forall i in range(0, len(result)): len(result[i]) == width
+  example text_justify(["this", "is", "an", "example", "of", "text", "justification."], 16) == ["this    is    an", "example  of text", "justification.  "]
+  example text_justify([], 5) == []
+  example text_justify(["a", "b", "c"], 5) == ["a b c"]
+  example text_justify(["ab", "cd", "e"], 6) == ["ab  cd", "e     "]
+  example text_justify(["ab", "cd"], 3) == ["ab ", "cd "]
+  example text_justify(["a"], 3) == ["a  "]
+{
+  var out: List[Str] = []
+  var i = 0
+  while i < len(words)
+    invariant 0 <= i && i <= len(words)
+    invariant forall j in range(0, len(out)): len(out[j]) == width
+    decreases len(words) - i
+  {
+    var e = i + 1
+    while e < len(words) && letters(words, i, e + 1) + (e - i) <= width
+      invariant i + 1 <= e && e <= len(words)
+      invariant letters(words, i, e) + (e - i - 1) <= width
+      decreases len(words) - e
+    {
+      e += 1
+    }
+    out = push(out, justify_line(words, i, e, width))
+    i = e
+  }
+  out
+}

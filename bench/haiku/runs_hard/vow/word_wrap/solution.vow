@@ -1,0 +1,50 @@
+/// Greedily wrap text into lines of at most width characters.
+/// Words are maximal runs of non-space characters; long words are cut into width-sized pieces.
+fn word_wrap(text: Str, width: Int) -> List[Str]
+  requires width >= 1
+  ensures forall line in result: len(line) > 0 && len(line) <= width
+  ensures replace(join(result, ""), " ", "") == replace(text, " ", "")
+  example word_wrap("hello world", 5) == ["hello", "world"]
+  example word_wrap("a b c", 3) == ["a b", "c"]
+  example word_wrap("ab abcdefg c", 3) == ["ab", "abc", "def", "g c"]
+  example word_wrap("", 3) == []
+  example word_wrap("   ", 3) == []
+  example word_wrap("a  b", 5) == ["a b"]
+  example word_wrap("ab c", 3) == ["ab", "c"]
+  example word_wrap("a bcd", 4) == ["a", "bcd"]
+{
+  var lines: List[Str] = []
+  var cur = ""
+  for w in split(text, " ")
+    invariant len(cur) <= width && (forall line in lines: len(line) > 0 && len(line) <= width)
+  {
+    if w != "" {
+      if len(w) > width {
+        if cur != "" {
+          lines = push(lines, cur)
+          cur = ""
+        }
+        var rest = w
+        while len(rest) > width
+          invariant len(rest) >= 1 && len(rest) <= len(w) && (forall line in lines: len(line) > 0 && len(line) <= width)
+          decreases len(rest)
+        {
+          lines = push(lines, slice(rest, 0, width))
+          rest = slice(rest, width, len(rest))
+        }
+        cur = rest
+      } else if cur == "" {
+        cur = w
+      } else if len(cur) + 1 + len(w) <= width {
+        cur = cur ++ " " ++ w
+      } else {
+        lines = push(lines, cur)
+        cur = w
+      }
+    }
+  }
+  if cur != "" {
+    lines = push(lines, cur)
+  }
+  lines
+}

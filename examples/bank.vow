@@ -1,0 +1,38 @@
+/// Money that can never go negative, and a withdrawal that proves it.
+type Cents = Int where self >= 0
+
+struct Account {
+  id: Str,
+  balance: Cents,
+}
+
+enum TransferError {
+  Insufficient(short_by: Int),
+  NonPositive,
+}
+
+fn withdraw(acct: Account, amount: Int) -> Result[Account, TransferError]
+  ensures match result {
+    Ok(a) => amount > 0 && a.balance == acct.balance - amount,
+    Err(TransferError.NonPositive) => amount <= 0,
+    Err(TransferError.Insufficient(s)) => s == amount - acct.balance && s > 0,
+  }
+{
+  if amount <= 0 {
+    return Err(TransferError.NonPositive)
+  }
+  if acct.balance < amount {
+    return Err(TransferError.Insufficient(amount - acct.balance))
+  }
+  Ok(Account { id: acct.id, balance: Cents(acct.balance - amount) })
+}
+
+fn main() -> Unit
+  effects [io]
+{
+  let a = Account { id: "alice", balance: Cents(100) }
+  match withdraw(a, 30) {
+    Ok(b) => print("left: " ++ to_str(b.balance)),
+    Err(_) => print("failed"),
+  }
+}

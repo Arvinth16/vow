@@ -1,0 +1,30 @@
+/// Binary search, fully proved: bounds, termination, and both outcomes.
+fn binary_search(xs: List[Int], key: Int) -> Option[Int]
+  requires is_sorted(xs)
+  ensures match result {
+    Some(i) => 0 <= i && i < len(xs) && xs[i] == key,
+    None => !contains(xs, key),
+  }
+  example binary_search([1, 3, 5, 7], 5) == Some(2)
+  example binary_search([1, 3, 5, 7], 4) == None
+  example binary_search([], 1) == None
+{
+  var lo = 0
+  var hi = len(xs)
+  while lo < hi
+    invariant 0 <= lo && lo <= hi && hi <= len(xs)
+    invariant forall i in range(0, lo): xs[i] < key
+    invariant forall i in range(hi, len(xs)): xs[i] > key
+    decreases hi - lo
+  {
+    let mid = lo + (hi - lo) / 2
+    if xs[mid] == key {
+      return Some(mid)
+    } else if xs[mid] < key {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  None
+}

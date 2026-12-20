@@ -1,0 +1,76 @@
+fn words_of(text: Str) -> List[Str]
+  ensures forall i in range(0, len(result)): len(result[i]) >= 1
+  ensures join(result, "") == replace(text, " ", "")
+  example words_of("  a  bc ") == ["a", "bc"]
+  example words_of("") == []
+{
+  let parts = split(text, " ")
+  var out: List[Str] = []
+  var i = 0
+  while i < len(parts)
+    invariant 0 <= i && i <= len(parts) && forall j in range(0, len(out)): len(out[j]) >= 1
+    decreases len(parts) - i
+  {
+    if len(parts[i]) > 0 {
+      out = push(out, parts[i])
+    }
+    i += 1
+  }
+  out
+}
+
+fn word_wrap(text: Str, width: Int) -> List[Str]
+  requires width >= 1
+  ensures forall i in range(0, len(result)): len(result[i]) >= 1 && len(result[i]) <= width
+  ensures replace(join(result, ""), " ", "") == replace(text, " ", "")
+  example word_wrap("hello world", 5) == ["hello", "world"]
+  example word_wrap("a b c", 3) == ["a b", "c"]
+  example word_wrap("ab abcdefg c", 3) == ["ab", "abc", "def", "g c"]
+  example word_wrap("", 3) == []
+  example word_wrap("   ", 3) == []
+  example word_wrap("  a   b  ", 5) == ["a b"]
+  example word_wrap("abcdef", 3) == ["abc", "def"]
+  example word_wrap("abcdef g", 3) == ["abc", "def", "g"]
+  example word_wrap("a bcd", 3) == ["a", "bcd"]
+  example word_wrap("ab cd", 5) == ["ab cd"]
+  example word_wrap("a b cde", 1) == ["a", "b", "c", "d", "e"]
+  example word_wrap("a b cdef", 2) == ["a", "b", "cd", "ef"]
+  example word_wrap("abc d", 4) == ["abc", "d"]
+{
+  let ws = words_of(text)
+  var out: List[Str] = []
+  var cur = ""
+  var i = 0
+  while i < len(ws)
+    invariant 0 <= i && i <= len(ws) && len(cur) <= width
+    invariant forall j in range(0, len(out)): len(out[j]) >= 1 && len(out[j]) <= width
+    decreases len(ws) - i
+  {
+    var w = ws[i]
+    if len(w) > width {
+      if len(cur) > 0 {
+        out = push(out, cur)
+      }
+      while len(w) > width
+        invariant forall j in range(0, len(out)): len(out[j]) >= 1 && len(out[j]) <= width
+        decreases len(w)
+      {
+        out = push(out, slice(w, 0, width))
+        w = slice(w, width, len(w))
+      }
+      cur = w
+    } else if len(cur) == 0 {
+      cur = w
+    } else if len(cur) + 1 + len(w) <= width {
+      cur = cur ++ " " ++ w
+    } else {
+      out = push(out, cur)
+      cur = w
+    }
+    i += 1
+  }
+  if len(cur) > 0 {
+    out = push(out, cur)
+  }
+  out
+}

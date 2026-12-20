@@ -1,0 +1,213 @@
+struct Version {
+  major: Int,
+  minor: Int,
+  patch: Int,
+  pre: List[Str],
+}
+
+/// Map a three-way comparison of Ints to -1, 0 or 1.
+fn cmp_int(x: Int, y: Int) -> Int
+  ensures result == -1 || result == 0 || result == 1
+  ensures (x < y) ==> result == -1
+  ensures (x == y) ==> result == 0
+  ensures (x > y) ==> result == 1
+  example cmp_int(1, 2) == -1
+  example cmp_int(2, 2) == 0
+  example cmp_int(3, 2) == 1
+{
+  if x < y {
+    -1
+  } else if x > y {
+    1
+  } else {
+    0
+  }
+}
+
+/// True for a single ASCII digit character.
+fn is_digit_char(c: Str) -> Bool
+  ensures result == (c >= "0" && c <= "9")
+{
+  c >= "0" && c <= "9"
+}
+
+/// True when s is a non-empty run of ASCII digits.
+fn is_digits(s: Str) -> Bool
+  ensures result == (s != "" && forall c in chars(s): is_digit_char(c))
+  example is_digits("0") == true
+  example is_digits("123") == true
+  example is_digits("") == false
+  example is_digits("1a") == false
+  example is_digits("-1") == false
+{
+  let cs = chars(s)
+  var ok = len(cs) > 0
+  var i = 0
+  while i < len(cs)
+    invariant 0 <= i && i <= len(cs)
+    decreases len(cs) - i
+  {
+    if !is_digit_char(cs[i]) {
+      ok = false
+    }
+    i += 1
+  }
+  ok
+}
+
+/// Value of a digit-only identifier (callers check is_digits first).
+fn num_of(s: Str) -> Int
+  ensures match parse_int(s) {
+    Some(n) => result == n,
+    None => result == 0,
+  }
+  example num_of("0") == 0
+  example num_of("42") == 42
+  example num_of("x") == 0
+{
+  unwrap_or(parse_int(s), 0)
+}
+
+/// Compare one prerelease identifier pair by SemVer 2.0.0 rules.
+fn cmp_ident(x: Str, y: Str) -> Int
+  ensures result == -1 || result == 0 || result == 1
+  example cmp_ident("2", "10") == -1
+  example cmp_ident("10", "2") == 1
+  example cmp_ident("1", "alpha") == -1
+  example cmp_ident("alpha", "1") == 1
+  example cmp_ident("alpha", "beta") == -1
+  example cmp_ident("beta", "beta") == 0
+  example cmp_ident("Z", "a") == -1
+  example cmp_ident("a-b", "a") == 1
+  example cmp_ident("-", "1") == 1
+  example cmp_ident("1", "-") == -1
+{
+  let nx = is_digits(x)
+  let ny = is_digits(y)
+  if nx && ny {
+    cmp_int(num_of(x), num_of(y))
+  } else if nx {
+    -1
+  } else if ny {
+    1
+  } else if x < y {
+    -1
+  } else if x == y {
+    0
+  } else {
+    1
+  }
+}
+
+/// Compare two non-empty-or-empty identifier lists left to right.
+/// A shorter list that is a prefix of a longer one has lower precedence.
+fn cmp_ids(x: List[Str], y: List[Str]) -> Int
+  ensures result == -1 || result == 0 || result == 1
+  example cmp_ids([], []) == 0
+  example cmp_ids(["a"], ["a"]) == 0
+  example cmp_ids([], ["a"]) == -1
+  example cmp_ids(["a"], []) == 1
+  example cmp_ids(["alpha"], ["beta"]) == -1
+  example cmp_ids(["a", "1"], ["a"]) == 1
+  example cmp_ids(["a"], ["a", "1"]) == -1
+  example cmp_ids(["1"], ["a"]) == -1
+  decreases len(x) + len(y)
+{
+  if len(x) == 0 && len(y) == 0 {
+    0
+  } else if len(x) == 0 {
+    -1
+  } else if len(y) == 0 {
+    1
+  } else {
+    let c = cmp_ident(x[0], y[0])
+    if c != 0 {
+      c
+    } else {
+      cmp_ids(slice(x, 1, len(x)), slice(y, 1, len(y)))
+    }
+  }
+}
+
+/// Compare prerelease lists: no prerelease has higher precedence.
+fn cmp_pre(x: List[Str], y: List[Str]) -> Int
+  ensures result == -1 || result == 0 || result == 1
+{
+  if len(x) == 0 && len(y) == 0 {
+    0
+  } else if len(x) == 0 {
+    1
+  } else if len(y) == 0 {
+    -1
+  } else {
+    cmp_ids(x, y)
+  }
+}
+
+/// Numeric core component at index i; missing components read as 0.
+fn num_at(xs: List[Str], i: Int) -> Int
+  ensures match get(xs, i) {
+    Some(t) => result == num_of(t),
+    None => result == 0,
+  }
+  example num_at(["1", "22", "333"], 1) == 22
+  example num_at(["1"], 5) == 0
+  example num_at([], 0) == 0
+{
+  unwrap_or(parse_int(unwrap_or(get(xs, i), "")), 0)
+}
+
+/// Split a version string into numeric core and prerelease identifiers.
+/// Build metadata (after '+') is dropped.
+fn parse_version(s: Str) -> Version
+  ensures (len(result.pre) == 0) == (len(split(unwrap_or(get(split(s, "+"), 0), ""), "-")) == 1)
+  example parse_version("1.2.3").pre == []
+  example parse_version("1.2.3-alpha.1").pre == ["alpha", "1"]
+  example parse_version("1.2.3-a-b+x-y").pre == ["a-b"]
+{
+  let core_pre = unwrap_or(get(split(s, "+"), 0), "")
+  let dash = split(core_pre, "-")
+  let core = unwrap_or(get(dash, 0), "")
+  let pre: List[Str] = if len(dash) > 1 {
+    split(join(slice(dash, 1, len(dash)), "-"), ".")
+  } else {
+    []
+  }
+  let nums = split(core, ".")
+  Version { major: num_at(nums, 0), minor: num_at(nums, 1), patch: num_at(nums, 2), pre: pre }
+}
+
+/// Compare two Semantic Versioning 2.0.0 strings by precedence.
+/// Returns -1 if a is lower, 0 if equal, 1 if a is higher. Build metadata is ignored.
+fn semver_compare(a: Str, b: Str) -> Int
+  ensures result == -1 || result == 0 || result == 1
+  example semver_compare("1.0.0-alpha", "1.0.0") == -1
+  example semver_compare("1.0.0-2", "1.0.0-10") == -1
+  example semver_compare("1.0.0-alpha.beta", "1.0.0-alpha.1") == 1
+  example semver_compare("1.0.0+a", "1.0.0+b") == 0
+  example semver_compare("1.0.0", "1.0.0-rc.1") == 1
+  example semver_compare("1.0.0-alpha", "1.0.0-alpha.1") == -1
+  example semver_compare("1.0.0-alpha.1", "1.0.0-alpha.beta") == -1
+  example semver_compare("2.0.0", "10.0.0") == -1
+  example semver_compare("1.10.0", "1.9.9") == 1
+  example semver_compare("1.0.0-a-b", "1.0.0-a") == 1
+  example semver_compare("1.0.0-beta.11", "1.0.0-beta.2") == 1
+  example semver_compare("1.0.0-Z", "1.0.0-a") == -1
+  example semver_compare("1.0.0-1", "1.0.0-a") == -1
+  example semver_compare("1.0.1", "1.0.0+build.5") == 1
+  example semver_compare("1.0.1-alpha", "1.0.0") == 1
+  example semver_compare("1.0.0-alpha+1", "1.0.0-alpha") == 0
+  example semver_compare("1.0.0-alpha+1.2", "1.0.0-alpha.1") == -1
+{
+  let va = parse_version(a)
+  let vb = parse_version(b)
+  if va.major != vb.major {
+    cmp_int(va.major, vb.major)
+  } else if va.minor != vb.minor {
+    cmp_int(va.minor, vb.minor)
+  } else if va.patch != vb.patch {
+    cmp_int(va.patch, vb.patch)
+  } else {
+    cmp_pre(va.pre, vb.pre)
+  }
+}

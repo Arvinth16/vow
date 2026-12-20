@@ -1,0 +1,89 @@
+/// Split one line of CSV into its fields, or None if the line is malformed.
+/// Unquoted fields: runs of characters other than ',' and '"'.
+/// Quoted fields: start and end with '"', "" inside stands for one '"', commas are ordinary,
+/// and the closing quote must be followed by ',' or the end of the line.
+fn csv_split(line: Str) -> Option[List[Str]]
+  ensures match result {
+    Some(fs) => len(fs) >= 1,
+    None => true,
+  }
+  example csv_split("a,b") == Some(["a", "b"])
+  example csv_split("\"a,b\",c") == Some(["a,b", "c"])
+  example csv_split("\"a\"\"b\"") == Some(["a\"b"])
+  example csv_split("a,") == Some(["a", ""])
+  example csv_split("\"a\"b") == None
+  example csv_split("a\"b") == None
+  example csv_split("") == Some([""])
+  example csv_split(",") == Some(["", ""])
+  example csv_split("\"\"") == Some([""])
+  example csv_split("\"unclosed") == None
+  example csv_split("abc") == Some(["abc"])
+  example csv_split("x,\"\",y") == Some(["x", "", "y"])
+  example csv_split("\"ab,c\"d,e") == None
+  example csv_split("\"\"\"\"") == Some(["\""])
+{
+  let cs = chars(line)
+  let n = len(cs)
+  var fields: List[Str] = []
+  var i = 0
+  while i <= n
+    invariant 0 <= i && i <= n + 1
+    invariant i == 0 || len(fields) >= 1
+    decreases n + 1 - i
+  {
+    if i < n && cs[i] == "\"" {
+      var j = i + 1
+      var buf = ""
+      var closed = false
+      while j < n && !closed
+        invariant i + 1 <= j && j <= n
+        decreases n - j
+      {
+        if cs[j] == "\"" {
+          if j + 1 < n && cs[j + 1] == "\"" {
+            buf = buf ++ "\""
+            j = j + 2
+          } else {
+            closed = true
+            j = j + 1
+          }
+        } else {
+          buf = buf ++ cs[j]
+          j = j + 1
+        }
+      }
+      if !closed {
+        return None
+      }
+      if j >= n {
+        fields = push(fields, buf)
+        i = n + 1
+      } else if cs[j] == "," {
+        fields = push(fields, buf)
+        i = j + 1
+      } else {
+        return None
+      }
+    } else {
+      var j = i
+      var buf = ""
+      while j < n && cs[j] != ","
+        invariant i <= j && j <= n
+        decreases n - j
+      {
+        if cs[j] == "\"" {
+          return None
+        }
+        buf = buf ++ cs[j]
+        j = j + 1
+      }
+      fields = push(fields, buf)
+      if j >= n {
+        i = n + 1
+      } else {
+        i = j + 1
+      }
+    }
+  }
+  Some(fields)
+}

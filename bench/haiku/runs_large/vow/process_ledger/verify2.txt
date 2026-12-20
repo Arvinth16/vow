@@ -1,0 +1,24 @@
+vow verify solution.vow
+  parse_amount: proved 1/1, tests pass (200 inputs, 12 examples), audit 86% of 21 mutants killed
+      survivor 31:19: `len(s) > 0` -> `len(s) >= 0` still meets the contract
+      survivor 31:21: `0` -> `-1` still meets the contract
+      survivor 33:22: `c` -> `s` still meets the contract
+  find: proved 4/4, tests pass (200 inputs, 0 examples), audit 100% of 21 mutants killed
+  malformed: proved 1/1, tests pass (200 inputs, 0 examples)
+  do_open: proved 1/1, tests pass (200 inputs, 0 examples), audit 100% of 5 mutants killed
+  do_change: proved 6/6, tests pass (200 inputs, 7 examples), audit 100% of 22 mutants killed
+  do_transfer: proved 8/8, tests pass (200 inputs, 7 examples), audit 100% of 40 mutants killed
+  do_close: proved 4/4, tests pass (200 inputs, 5 examples), audit 100% of 10 mutants killed
+  run_event: proved 20/21, tests pass (200 inputs, 9 examples), audit 96% of 75 mutants killed
+      survivor 183:11: `0` -> `1` still meets the contract
+      survivor 183:11: `0` -> `-1` still meets the contract
+      survivor 184:22: `names` -> `tok` still meets the contract
+  process_ledger: proved 14/14, tests pass (200 inputs, 5 examples), audit 94% of 79 mutants killed
+      survivor 257:17: `sorted_open` -> `open_names` still meets the contract
+      survivor 262:8: `i` -> `j` still meets the contract
+      survivor 262:8: `i` -> `k` still meets the contract
+      survivor 262:8: `i` -> `m` still meets the contract
+      survivor 262:14: `1` -> `2` still meets the contract
+  note: no lock file; run `vow lock` once the contracts express the intent
+VERDICT: WARN (11 surviving mutant(s): contracts may be too weak) in 217.9s
+EXIT 0

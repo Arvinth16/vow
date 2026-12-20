@@ -1,0 +1,103 @@
+/// Value of a single digit character, or -1 if it is not 0-9.
+fn digit_val(ch: Str) -> Int
+  ensures result >= -1 && result <= 9
+  example digit_val("7") == 7
+  example digit_val("0") == 0
+  example digit_val("x") == -1
+  example digit_val("h") == -1
+  example digit_val(".") == -1
+{
+  let ds = chars("0123456789")
+  unwrap_or(index_of(ds, ch), -1)
+}
+
+/// Parse a duration like "1h30m" into seconds; None if invalid.
+fn parse_duration(s: Str) -> Option[Int]
+  ensures s == "" ==> result == None
+  ensures match result {
+    Some(n) => n >= 0 && s != "",
+    None => true,
+  }
+  example parse_duration("1h30m") == Some(5400)
+  example parse_duration("45s") == Some(45)
+  example parse_duration("30m1h") == None
+  example parse_duration("") == None
+  example parse_duration("1.5h") == None
+  example parse_duration("90m") == Some(5400)
+  example parse_duration("1h1m1s") == Some(3661)
+  example parse_duration("007s") == Some(7)
+  example parse_duration("h") == None
+  example parse_duration("5") == None
+  example parse_duration("1h 5m") == None
+  example parse_duration("1s1s") == None
+  example parse_duration("2h") == Some(7200)
+  example parse_duration("2h5s") == Some(7205)
+  example parse_duration("-1s") == None
+  example parse_duration("m") == None
+  example parse_duration("s") == None
+  example parse_duration("1hm") == None
+  example parse_duration("1hs") == None
+  example parse_duration("1ms") == None
+  example parse_duration("1h1h") == None
+  example parse_duration("1m1m") == None
+  example parse_duration("1m1h") == None
+  example parse_duration("1s1m") == None
+  example parse_duration("1s1h") == None
+  example parse_duration("1h2m3s") == Some(3723)
+  example parse_duration("1m1s") == Some(61)
+  example parse_duration("2h3s") == Some(7203)
+  example parse_duration("2m") == Some(120)
+  example parse_duration("1h1m1") == None
+  example parse_duration("1h1h1m") == None
+  example parse_duration("1m1m1s") == None
+  example parse_duration("1s1s1s") == None
+  example parse_duration("1s1") == None
+  example parse_duration("1h1x") == None
+{
+  let cs = chars(s)
+  var i = 0
+  var stage = 0
+  var num = 0
+  var have = false
+  var total = 0
+  var ok = true
+  var any = false
+  while i < len(cs) && ok
+    invariant 0 <= i && i <= len(cs)
+    invariant num >= 0 && total >= 0
+    decreases len(cs) - i
+  {
+    let ch = cs[i]
+    let d = digit_val(ch)
+    if d >= 0 {
+      num = num * 10 + d
+      have = true
+    } else if have && ch == "h" && stage < 1 {
+      total += num * 3600
+      stage = 1
+      num = 0
+      have = false
+      any = true
+    } else if have && ch == "m" && stage < 2 {
+      total += num * 60
+      stage = 2
+      num = 0
+      have = false
+      any = true
+    } else if have && ch == "s" && stage < 3 {
+      total += num
+      stage = 3
+      num = 0
+      have = false
+      any = true
+    } else {
+      ok = false
+    }
+    i += 1
+  }
+  if ok && !have && any {
+    Some(total)
+  } else {
+    None
+  }
+}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="384" viewBox="0 0 900 384">
+<rect width="900" height="384" rx="12" fill="#0f1419"/>
+<circle cx="24" cy="22" r="6" fill="#ff5f56"/><circle cx="44" cy="22" r="6" fill="#ffbd2e"/><circle cx="64" cy="22" r="6" fill="#27c93f"/>
+<text x="450" y="27" fill="#6b7785" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" text-anchor="middle">vow verify: proofs, property tests, mutation audit</text>
+<text x="22" y="52" fill="#9aa5b1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">$ vow verify examples/buggy_average.vow</text>
+<text x="22" y="74" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">  average: proved 1/2, tests FAIL</text>
+<text x="22" y="96" fill="#ff6b6b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">      REFUTED [average#1] line 6: divisor `len(xs)` is not zero</text>
+<text x="22" y="118" fill="#ffb86b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">        counterexample: {'xs': ()} (confirmed by running it)</text>
+<text x="22" y="140" fill="#ff6b6b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">VERDICT: FAIL</text>
+<text x="22" y="162" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve"></text>
+<text x="22" y="184" fill="#9aa5b1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">$ vow verify examples/weak_contract.vow</text>
+<text x="22" y="206" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">  clamp: proved 2/2, tests pass, audit 80% of 20 mutants killed</text>
+<text x="22" y="228" fill="#ffd166" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">      survivor 8:37: `hi` -&gt; `lo` still meets the contract</text>
+<text x="22" y="250" fill="#ffd166" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">VERDICT: WARN (contract too weak)</text>
+<text x="22" y="272" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve"></text>
+<text x="22" y="294" fill="#9aa5b1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">$ vow verify examples/accumulate.vow</text>
+<text x="22" y="316" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">  lower_bound: proved 12/12, audit 100% (5 equivalent), contract complete</text>
+<text x="22" y="338" fill="#06d6a0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" xml:space="preserve">VERDICT: PASS</text>
+</svg>

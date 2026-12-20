@@ -1,0 +1,9 @@
+/// A clamp whose contract is too weak: `vow audit` shows that a clamp returning `lo`
+/// when x is too large would also satisfy it. Fix: `ensures result == max(lo, min(x, hi))`.
+fn clamp(x: Int, lo: Int, hi: Int) -> Int
+  requires lo <= hi
+  ensures lo <= result && result <= hi
+  ensures (lo <= x && x <= hi) ==> result == x
+{
+  if x < lo { lo } else if x > hi { hi } else { x }
+}

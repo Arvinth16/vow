@@ -1,0 +1,47 @@
+/// Indices of a rows x cols grid in clockwise spiral order from the top-left.
+fn spiral_order(rows: Int, cols: Int) -> List[Int]
+  requires 0 <= rows && rows <= 100 && 0 <= cols && cols <= 100
+  ensures len(result) == rows * cols
+  ensures all_distinct(result)
+  ensures forall i in range(0, len(result)): 0 <= result[i] && result[i] < rows * cols
+  ensures rows * cols > 0 ==> result[0] == 0
+  ensures forall i in range(0, len(result) - 1): abs(result[i + 1] - result[i]) == 1 || abs(result[i + 1] - result[i]) == cols
+  example spiral_order(2, 2) == [0, 1, 3, 2]
+  example spiral_order(3, 3) == [0, 1, 2, 5, 8, 7, 6, 3, 4]
+  example spiral_order(1, 3) == [0, 1, 2]
+  example spiral_order(3, 1) == [0, 1, 2]
+  example spiral_order(0, 5) == []
+  example spiral_order(4, 0) == []
+  example spiral_order(2, 3) == [0, 1, 2, 5, 4, 3]
+  example spiral_order(3, 2) == [0, 1, 3, 5, 4, 2]
+  example spiral_order(3, 4) == [0, 1, 2, 3, 7, 11, 10, 9, 8, 4, 5, 6]
+{
+  var out: List[Int] = []
+  var top = 0
+  var bottom = rows - 1
+  var left = 0
+  var right = cols - 1
+  while top <= bottom && left <= right
+    decreases bottom - top + 1
+  {
+    for c in range(left, right + 1) {
+      out = push(out, top * cols + c)
+    }
+    for r in range(top + 1, bottom + 1) {
+      out = push(out, r * cols + right)
+    }
+    if top < bottom && left < right {
+      for k in range(0, right - left) {
+        out = push(out, bottom * cols + (right - 1 - k))
+      }
+      for k in range(0, bottom - top - 1) {
+        out = push(out, (bottom - 1 - k) * cols + left)
+      }
+    }
+    top += 1
+    bottom -= 1
+    left += 1
+    right -= 1
+  }
+  out
+}

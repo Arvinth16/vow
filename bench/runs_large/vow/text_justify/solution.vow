@@ -1,0 +1,117 @@
+/// n spaces.
+fn spaces(n: Int) -> Str
+  requires n >= 0
+  ensures len(result) == n
+  ensures replace(result, " ", "") == ""
+  example spaces(0) == ""
+  example spaces(3) == "   "
+{
+  var s = ""
+  var k = 0
+  while k < n
+    invariant 0 <= k && k <= n && len(s) == k && replace(s, " ", "") == ""
+    decreases n - k
+  {
+    s = s ++ " "
+    k += 1
+  }
+  s
+}
+
+/// Total characters of words[lo..hi].
+fn total_len(ws: List[Str], lo: Int, hi: Int) -> Int
+  requires 0 <= lo && lo <= hi && hi <= len(ws)
+  ensures result >= 0
+  example total_len(["ab", "c", "def"], 0, 3) == 6
+  example total_len(["ab", "c", "def"], 1, 2) == 1
+{
+  var t = 0
+  var i = lo
+  while i < hi
+    invariant lo <= i && i <= hi && t >= 0
+    decreases hi - i
+  {
+    t += len(ws[i])
+    i += 1
+  }
+  t
+}
+
+/// Words joined with single spaces, padded on the right to width.
+fn left_line(ws: List[Str], width: Int) -> Str
+  requires len(join(ws, " ")) <= width
+  ensures len(result) == width
+  ensures starts_with(result, join(ws, " "))
+  example left_line(["a", "b"], 5) == "a b  "
+  example left_line([], 2) == "  "
+{
+  let j = join(ws, " ")
+  j ++ spaces(width - len(j))
+}
+
+/// Two or more words spread over exactly width characters.
+fn spread_line(ws: List[Str], width: Int) -> Str
+  requires len(ws) >= 2
+  requires total_len(ws, 0, len(ws)) + len(ws) - 1 <= width
+  ensures len(result) == width
+  example spread_line(["this", "is", "an"], 16) == "this    is    an"
+  example spread_line(["example", "of", "text"], 16) == "example  of text"
+  example spread_line(["a", "b"], 5) == "a   b"
+{
+  let gaps = len(ws) - 1
+  let total = width - total_len(ws, 0, len(ws))
+  let base = total / gaps
+  let extra = total % gaps
+  var s = ""
+  var g = 0
+  while g < gaps
+    invariant 0 <= g && g <= gaps
+    decreases gaps - g
+  {
+    let w = if g < extra { base + 1 } else { base }
+    s = s ++ ws[g] ++ spaces(w)
+    g += 1
+  }
+  s ++ ws[gaps]
+}
+
+/// Fully justify words into lines of exactly width characters.
+fn text_justify(words: List[Str], width: Int) -> List[Str]
+  requires forall i in range(0, len(words)): len(words[i]) >= 1 && len(words[i]) <= width && !contains(chars(words[i]), " ")
+  ensures forall i in range(0, len(result)): len(result[i]) == width
+  ensures len(words) == 0 ==> len(result) == 0
+  ensures len(words) > 0 ==> len(result) > 0
+  ensures replace(join(result, ""), " ", "") == join(words, "")
+  example text_justify([], 5) == []
+  example text_justify(["this", "is", "an", "example", "of", "text", "justification."], 16) == ["this    is    an", "example  of text", "justification.  "]
+  example text_justify(["a"], 3) == ["a  "]
+  example text_justify(["a", "b", "c"], 5) == ["a b c"]
+  example text_justify(["a", "b", "c", "d", "e"], 5) == ["a b c", "d e  "]
+  example text_justify(["a", "b", "c"], 3) == ["a b", "c  "]
+  example text_justify(["a", "b", "c", "d"], 4) == ["a  b", "c d "]
+  example text_justify(["ab", "cd", "ef"], 5) == ["ab cd", "ef   "]
+{
+  var lines: List[Str] = []
+  var i = 0
+  while i < len(words)
+    invariant 0 <= i && i <= len(words)
+    invariant forall k in range(0, len(lines)): len(lines[k]) == width
+    decreases len(words) - i
+  {
+    var cur = len(words[i])
+    var j = i + 1
+    while j < len(words) && cur + 1 + len(words[j]) <= width
+      invariant i < j && j <= len(words)
+      invariant cur >= 0
+      decreases len(words) - j
+    {
+      cur += 1 + len(words[j])
+      j += 1
+    }
+    let seg = slice(words, i, j)
+    let line = if j == len(words) || j - i == 1 { left_line(seg, width) } else { spread_line(seg, width) }
+    lines = push(lines, line)
+    i = j
+  }
+  lines
+}

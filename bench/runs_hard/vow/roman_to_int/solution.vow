@@ -1,0 +1,94 @@
+/// Canonical Roman spelling of n (spec helper).
+fn to_roman(n: Int) -> Str
+  requires 1 <= n && n <= 3999
+  ensures len(result) >= 1 && len(result) <= 15
+  example to_roman(1) == "I"
+  example to_roman(100) == "C"
+  example to_roman(900) == "CM"
+  example to_roman(1000) == "M"
+  example to_roman(3888) == "MMMDCCCLXXXVIII"
+  example to_roman(1994) == "MCMXCIV"
+  example to_roman(49) == "XLIX"
+  example to_roman(3999) == "MMMCMXCIX"
+{
+  let th = ["", "M", "MM", "MMM"]
+  let hu = ["", "C", "CC", "CCC", "CD", "D", "DC", "DCC", "DCCC", "CM"]
+  let te = ["", "X", "XX", "XXX", "XL", "L", "LX", "LXX", "LXXX", "XC"]
+  let un = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"]
+  th[n / 1000] ++ hu[(n / 100) % 10] ++ te[(n / 10) % 10] ++ un[n % 10]
+}
+
+/// Value of one Roman letter, 0 for anything else.
+fn letter_value(c: Str) -> Int
+  ensures result >= 0
+  example letter_value("M") == 1000
+  example letter_value("x") == 0
+  example letter_value("I") == 1
+  example letter_value("V") == 5
+  example letter_value("X") == 10
+  example letter_value("L") == 50
+  example letter_value("C") == 100
+  example letter_value("D") == 500
+{
+  if c == "I" { 1 }
+  else if c == "V" { 5 }
+  else if c == "X" { 10 }
+  else if c == "L" { 50 }
+  else if c == "C" { 100 }
+  else if c == "D" { 500 }
+  else if c == "M" { 1000 }
+  else { 0 }
+}
+
+/// Value of s if it is the standard Roman numeral of some n in 1..3999, else None.
+fn roman_to_int(s: Str) -> Option[Int]
+  ensures match result {
+    Some(n) => 1 <= n && n <= 3999 && to_roman(n) == s,
+    None => !(exists k in range(1, 4000): to_roman(k) == s),
+  }
+  example roman_to_int("MCMXCIV") == Some(1994)
+  example roman_to_int("XLIX") == Some(49)
+  example roman_to_int("IIII") == None
+  example roman_to_int("IC") == None
+  example roman_to_int("") == None
+  example roman_to_int("MMMM") == None
+  example roman_to_int("i") == None
+  example roman_to_int("I") == Some(1)
+  example roman_to_int("II") == Some(2)
+  example roman_to_int("MMMCMXCIX") == Some(3999)
+  example roman_to_int("MMMDCCCLXXXVIII") == Some(3888)
+  example roman_to_int("VX") == None
+{
+  let cs = chars(s)
+  var total = 0
+  var i = 0
+  while i < len(cs)
+    invariant 0 <= i && i <= len(cs)
+    decreases len(cs) - i
+  {
+    let v = letter_value(cs[i])
+    if v == 0 {
+      return None
+    }
+    if i + 1 < len(cs) && v < letter_value(cs[i + 1]) {
+      total -= v
+    } else {
+      total += v
+    }
+    i += 1
+  }
+  if 1 <= total && total <= 3999 && to_roman(total) == s {
+    Some(total)
+  } else {
+    None
+  }
+}
+
+/// Every canonical numeral parses back to its number.
+fn roundtrip(n: Int) -> Option[Int]
+  requires 1 <= n && n <= 3999
+  ensures result == Some(n)
+  example roundtrip(1994) == Some(1994)
+{
+  roman_to_int(to_roman(n))
+}

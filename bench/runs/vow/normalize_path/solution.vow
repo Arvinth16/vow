@@ -1,0 +1,44 @@
+/// Normalize a Unix-style path without touching the file system.
+fn normalize_path(p: Str) -> Str
+  ensures starts_with(p, "/") ==> starts_with(result, "/")
+  ensures !starts_with(p, "/") ==> !starts_with(result, "/")
+  ensures result != ""
+  ensures result == "." || !contains(split(result, "/"), ".")
+  example normalize_path("/../a") == "/a"
+  example normalize_path("../../a") == "../../a"
+  example normalize_path("a/./b/../c") == "a/c"
+  example normalize_path("//a//b/") == "/a/b"
+  example normalize_path("a/..") == "."
+  example normalize_path("/") == "/"
+  example normalize_path("") == "."
+  example normalize_path("/a/..") == "/"
+  example normalize_path("a/../..") == ".."
+  example normalize_path("../a") == "../a"
+  example normalize_path("/a/b/../../..") == "/"
+  example normalize_path("./") == "."
+{
+  let abs = starts_with(p, "/")
+  var stack: List[Str] = []
+  for seg in split(p, "/") {
+    if seg == "" || seg == "." {
+      stack = stack
+    } else if seg == ".." {
+      if len(stack) > 0 && stack[len(stack) - 1] != ".." {
+        stack = slice(stack, 0, len(stack) - 1)
+      } else if abs {
+        stack = stack
+      } else {
+        stack = push(stack, "..")
+      }
+    } else {
+      stack = push(stack, seg)
+    }
+  }
+  if abs {
+    "/" ++ join(stack, "/")
+  } else if len(stack) == 0 {
+    "."
+  } else {
+    join(stack, "/")
+  }
+}

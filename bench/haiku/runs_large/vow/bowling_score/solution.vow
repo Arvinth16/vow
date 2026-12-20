@@ -1,0 +1,172 @@
+// Ten-pin bowling: score one complete game from the pins knocked down by each roll.
+
+/// True when every roll is a pin count between 0 and 10.
+fn all_pins_valid(rolls: List[Int]) -> Bool
+  ensures result == forall i in range(0, len(rolls)): (rolls[i] >= 0 && rolls[i] <= 10)
+{
+  var ok = true
+  var k = 0
+  while k < len(rolls)
+    invariant 0 <= k && k <= len(rolls)
+    invariant ok == (forall j in range(0, k): (rolls[j] >= 0 && rolls[j] <= 10))
+    decreases len(rolls) - k
+  {
+    let r = rolls[k]
+    if r < 0 || r > 10 {
+      ok = false
+    }
+    k += 1
+  }
+  ok
+}
+
+/// Rolls a frame 1 to 9 occupies: a strike takes one roll, otherwise two.
+fn frame_width(rolls: List[Int], i: Int) -> Int
+  ensures (result == 1 && get(rolls, i) == Some(10)) || (result == 2 && get(rolls, i) != Some(10))
+  example frame_width([10, 1], 0) == 1
+  example frame_width([1, 9], 0) == 2
+  example frame_width([0, 10], 1) == 1
+{
+  if get(rolls, i) == Some(10) {
+    1
+  } else {
+    2
+  }
+}
+
+/// Score of an ordinary frame (1 to 9) starting at roll i, with its bonus rolls.
+/// None when the frame is incomplete or its two rolls exceed 10 pins.
+fn frame_score(rolls: List[Int], i: Int) -> Option[Int]
+  requires forall j in range(0, len(rolls)): (rolls[j] >= 0 && rolls[j] <= 10)
+  ensures match result {
+    Some(s) => s >= 0 && s <= 30,
+    None => true,
+  }
+  example frame_score([10, 3, 4], 0) == Some(17)
+  example frame_score([10, 3], 0) == None
+  example frame_score([3, 4], 0) == Some(7)
+  example frame_score([3, 3], 0) == Some(6)
+  example frame_score([7, 6], 0) == None
+  example frame_score([7, 4], 0) == None
+  example frame_score([3, 7, 5], 0) == Some(15)
+  example frame_score([3, 7], 0) == None
+  example frame_score([1, 2, 10, 4, 5], 2) == Some(19)
+  example frame_score([0, 0, 0, 1], 2) == Some(1)
+{
+  let r1 = get(rolls, i)?
+  if r1 == 10 {
+    let b1 = get(rolls, i + 1)?
+    let b2 = get(rolls, i + 2)?
+    Some(10 + b1 + b2)
+  } else {
+    let r2 = get(rolls, i + 1)?
+    if r1 + r2 > 10 {
+      return None
+    }
+    if r1 + r2 == 10 {
+      let b = get(rolls, i + 2)?
+      Some(10 + b)
+    } else {
+      Some(r1 + r2)
+    }
+  }
+}
+
+/// Score of frame 10 starting at roll i. The remaining rolls must be exactly
+/// this frame plus its bonus rolls, so nothing may follow the game.
+fn last_frame_score(rolls: List[Int], i: Int) -> Option[Int]
+  requires forall j in range(0, len(rolls)): (rolls[j] >= 0 && rolls[j] <= 10)
+  ensures match result {
+    Some(s) => s >= 0 && s <= 30,
+    None => true,
+  }
+  example last_frame_score([10, 3, 4], 0) == Some(17)
+  example last_frame_score([10, 10, 10], 0) == Some(30)
+  example last_frame_score([10, 10, 3], 0) == Some(23)
+  example last_frame_score([10, 3, 7], 0) == Some(20)
+  example last_frame_score([10, 3, 8], 0) == None
+  example last_frame_score([10, 10, 10, 1], 0) == None
+  example last_frame_score([10, 3, 4, 0], 0) == None
+  example last_frame_score([7, 3, 5], 0) == Some(15)
+  example last_frame_score([7, 3], 0) == None
+  example last_frame_score([7, 3, 5, 1], 0) == None
+  example last_frame_score([3, 4], 0) == Some(7)
+  example last_frame_score([3, 4, 5], 0) == None
+  example last_frame_score([3, 6], 0) == Some(9)
+  example last_frame_score([7, 6], 0) == None
+  example last_frame_score([7, 4], 0) == None
+  example last_frame_score([5], 0) == None
+  example last_frame_score([], 0) == None
+  example last_frame_score([0, 1, 10, 3, 4], 2) == Some(17)
+{
+  let r1 = get(rolls, i)?
+  let remaining = len(rolls) - i
+  if r1 == 10 {
+    let b1 = get(rolls, i + 1)?
+    let b2 = get(rolls, i + 2)?
+    if remaining != 3 {
+      return None
+    }
+    if b1 != 10 && b1 + b2 > 10 {
+      return None
+    }
+    Some(10 + b1 + b2)
+  } else {
+    let r2 = get(rolls, i + 1)?
+    if r1 + r2 > 10 {
+      return None
+    }
+    if r1 + r2 == 10 {
+      let b = get(rolls, i + 2)?
+      if remaining != 3 {
+        return None
+      }
+      Some(10 + b)
+    } else {
+      if remaining != 2 {
+        return None
+      }
+      Some(r1 + r2)
+    }
+  }
+}
+
+/// Return the score of a complete ten-pin game, or None if the rolls are not
+/// exactly one complete, valid game.
+fn bowling_score(rolls: List[Int]) -> Option[Int]
+  ensures match result {
+    Some(s) => s >= 0 && s <= 300,
+    None => true,
+  }
+  example bowling_score([10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]) == Some(300)
+  example bowling_score([5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]) == Some(150)
+  example bowling_score([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 3, 7]) == Some(20)
+  example bowling_score([10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]) == None
+  example bowling_score([]) == None
+  example bowling_score([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == Some(0)
+  example bowling_score([10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 7, 3]) == Some(287)
+  example bowling_score([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2]) == Some(30)
+  example bowling_score([9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9]) == Some(190)
+  example bowling_score([1, 2, 3, 4, 5, 5, 10, 0, 0, 9, 1, 10, 10, 10, 7, 2]) == Some(145)
+  example bowling_score([11, 0]) == None
+  example bowling_score([6, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) == None
+{
+  if !all_pins_valid(rolls) {
+    return None
+  }
+  var i = 0
+  var total = 0
+  var frame = 1
+  while frame <= 9
+    invariant 1 <= frame && frame <= 10 && 0 <= i
+    invariant 0 <= total && total <= 30 * (frame - 1)
+    decreases 10 - frame
+  {
+    let s = frame_score(rolls, i)?
+    total += s
+    i += frame_width(rolls, i)
+    frame += 1
+  }
+  let last = last_frame_score(rolls, i)?
+  Some(total + last)
+}

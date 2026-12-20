@@ -1,0 +1,65 @@
+/// Number of indices j that outrank index i: larger remainder, or equal remainder and lower index.
+fn outranks(rems: List[Int], i: Int) -> Int
+  requires 0 <= i && i < len(rems)
+  ensures result >= 0 && result <= len(rems)
+  example outranks([3, 5, 3, 1], 0) == 1
+  example outranks([3, 5, 3, 1], 1) == 0
+  example outranks([3, 5, 3, 1], 2) == 2
+  example outranks([3, 5, 3, 1], 3) == 3
+  example outranks([4, 4], 1) == 1
+  example outranks([4, 4], 0) == 0
+{
+  var c = 0
+  var j = 0
+  while j < len(rems)
+    invariant 0 <= j && j <= len(rems) && 0 <= c && c <= j
+    decreases len(rems) - j
+  {
+    if rems[j] > rems[i] || (rems[j] == rems[i] && j < i) {
+      c += 1
+    }
+    j += 1
+  }
+  c
+}
+
+fn allocate(total: Int, weights: List[Int]) -> List[Int]
+  requires total >= 0
+  requires len(weights) > 0
+  requires forall i in range(0, len(weights)): weights[i] >= 1
+  ensures len(result) == len(weights)
+  ensures sum(result) == total
+  ensures forall i in range(0, len(weights)): result[i] >= total * weights[i] / sum(weights) && result[i] <= total * weights[i] / sum(weights) + 1
+  ensures forall i in range(0, len(weights)): forall j in range(0, len(weights)): (result[i] == total * weights[i] / sum(weights) + 1 && result[j] == total * weights[j] / sum(weights)) ==> (total * weights[i] % sum(weights) > total * weights[j] % sum(weights) || (total * weights[i] % sum(weights) == total * weights[j] % sum(weights) && i < j))
+  example allocate(100, [1, 1, 1]) == [34, 33, 33]
+  example allocate(7, [1, 2, 3]) == [1, 2, 4]
+  example allocate(0, [5]) == [0]
+  example allocate(5, [1, 1]) == [3, 2]
+{
+  let w = sum(weights)
+  var floors: List[Int] = []
+  var rems: List[Int] = []
+  var i = 0
+  while i < len(weights)
+    invariant 0 <= i && i <= len(weights) && len(floors) == i && len(rems) == i
+    invariant forall k in range(0, i): floors[k] == total * weights[k] / w && rems[k] == total * weights[k] % w
+    decreases len(weights) - i
+  {
+    floors = push(floors, total * weights[i] / w)
+    rems = push(rems, total * weights[i] % w)
+    i += 1
+  }
+  let left = total - sum(floors)
+  var out: List[Int] = []
+  var k = 0
+  while k < len(weights)
+    invariant 0 <= k && k <= len(weights) && len(out) == k
+    invariant forall m in range(0, k): out[m] == floors[m] + (if outranks(rems, m) < left { 1 } else { 0 })
+    decreases len(weights) - k
+  {
+    let bump = if outranks(rems, k) < left { 1 } else { 0 }
+    out = push(out, floors[k] + bump)
+    k += 1
+  }
+  out
+}

@@ -1,0 +1,53 @@
+// Add k calendar months to a Gregorian date, clamping the day to the month end.
+
+/// Gregorian leap year: divisible by 4, except centuries not divisible by 400.
+fn is_leap(y: Int) -> Bool
+  ensures result == ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)
+  example is_leap(2024) == true
+  example is_leap(1900) == false
+  example is_leap(2000) == true
+{
+  (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+/// Number of days in month m (1..12) of year y.
+fn days_in_month(y: Int, m: Int) -> Int
+  requires 1 <= m && m <= 12
+  ensures (m == 2 && is_leap(y) ==> result == 29) && (m == 2 && !is_leap(y) ==> result == 28) && ((m == 4 || m == 6 || m == 9 || m == 11) ==> result == 30) && ((m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12) ==> result == 31)
+  example days_in_month(2024, 2) == 29
+  example days_in_month(2023, 2) == 28
+  example days_in_month(2023, 4) == 30
+  example days_in_month(2023, 12) == 31
+{
+  if m == 2 {
+    if is_leap(y) { 29 } else { 28 }
+  } else if m == 4 || m == 6 || m == 9 || m == 11 {
+    30
+  } else {
+    31
+  }
+}
+
+/// Add k months to year-month-day, clamping the day to the last day of the target month.
+fn add_months(year: Int, month: Int, day: Int, k: Int) -> List[Int]
+  requires 1900 <= year && year <= 2100
+  requires 1 <= month && month <= 12
+  requires 1 <= day && day <= days_in_month(year, month)
+  requires -40 <= k && k <= 40
+  ensures len(result) == 3
+  ensures result[1] >= 1 && result[1] <= 12
+  ensures result[2] >= 1 && result[2] <= days_in_month(result[0], result[1])
+  ensures result[0] * 12 + result[1] - 1 == year * 12 + month - 1 + k
+  ensures result[2] == day || (result[2] == days_in_month(result[0], result[1]) && day > result[2])
+  example add_months(2024, 1, 31, 1) == [2024, 2, 29]
+  example add_months(2023, 1, 31, 1) == [2023, 2, 28]
+  example add_months(2024, 3, 15, -15) == [2022, 12, 15]
+  example add_months(2023, 12, 31, 0) == [2023, 12, 31]
+{
+  let total = year * 12 + (month - 1) + k
+  let ny = total / 12
+  let nm = total % 12 + 1
+  let last = days_in_month(ny, nm)
+  let nd = if day <= last { day } else { last }
+  [ny, nm, nd]
+}

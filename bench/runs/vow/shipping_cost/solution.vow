@@ -1,0 +1,27 @@
+/// Parcel shipping price in cents.
+fn shipping_cost(weight_grams: Int, express: Bool) -> Int
+  requires weight_grams >= 1
+  ensures result >= 499 && result <= 9999
+  ensures (!express && weight_grams <= 500) ==> result == 499
+  ensures (!express && weight_grams > 500 && weight_grams <= 2000) ==> result == 499 + 150 * ((weight_grams - 500 + 249) / 250)
+  ensures (!express && weight_grams > 2000) ==> result == min(9999, 1399 + 100 * ((weight_grams - 2000 + 999) / 1000))
+  ensures express ==> result >= 1298 || result == 9999
+  example shipping_cost(500, false) == 499
+  example shipping_cost(501, false) == 649
+  example shipping_cost(750, false) == 649
+  example shipping_cost(751, false) == 799
+  example shipping_cost(2000, false) == 1399
+  example shipping_cost(2001, false) == 1499
+  example shipping_cost(3000, true) == 3298
+  example shipping_cost(1, true) == 1298
+  example shipping_cost(1000000, false) == 9999
+{
+  var base = 499
+  if weight_grams > 2000 {
+    base = 1399 + 100 * ((weight_grams - 2000 + 999) / 1000)
+  } else if weight_grams > 500 {
+    base = 499 + 150 * ((weight_grams - 500 + 249) / 250)
+  }
+  let price = if express { base * 2 + 300 } else { base }
+  min(price, 9999)
+}

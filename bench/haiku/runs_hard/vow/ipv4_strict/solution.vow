@@ -1,0 +1,70 @@
+// Strict dotted-decimal IPv4 check: four parts, each 1-3 ASCII digits,
+// value 0-255, no leading zeros unless the part is exactly "0".
+
+/// One dotted part: 1 to 3 ASCII digits, no leading zero unless "0", value <= 255.
+fn valid_part(p: Str) -> Bool
+  ensures result == (len(p) >= 1 && len(p) <= 3
+    && (forall c in chars(p): c >= "0" && c <= "9")
+    && !(len(p) > 1 && starts_with(p, "0"))
+    && unwrap_or(parse_int(p), 256) <= 255)
+  example valid_part("0") == true
+  example valid_part("255") == true
+  example valid_part("01") == false
+  example valid_part("256") == false
+  example valid_part("") == false
+  example valid_part("1a") == false
+{
+  if len(p) < 1 || len(p) > 3 {
+    return false
+  }
+  if len(p) > 1 && starts_with(p, "0") {
+    return false
+  }
+  let cs = chars(p)
+  var i = 0
+  while i < len(cs)
+    invariant 0 <= i && i <= len(cs)
+    decreases len(cs) - i
+  {
+    if cs[i] < "0" || cs[i] > "9" {
+      return false
+    }
+    i += 1
+  }
+  match parse_int(p) {
+    Some(n) => n <= 255,
+    None => false,
+  }
+}
+
+/// True exactly when s is a strict dotted-decimal IPv4 address.
+fn ipv4_strict(s: Str) -> Bool
+  ensures result == (len(split(s, ".")) == 4 && (forall p in split(s, "."): valid_part(p)))
+  example ipv4_strict("0.0.0.0") == true
+  example ipv4_strict("255.255.255.255") == true
+  example ipv4_strict("01.1.1.1") == false
+  example ipv4_strict("256.1.1.1") == false
+  example ipv4_strict("1.1.1") == false
+  example ipv4_strict("1.1.1.1.1") == false
+  example ipv4_strict("1..1.1") == false
+  example ipv4_strict("1.1.1.-1") == false
+  example ipv4_strict(" 1.1.1.1") == false
+{
+  let parts = split(s, ".")
+  if len(parts) != 4 {
+    return false
+  }
+  var i = 0
+  var ok = true
+  while i < len(parts)
+    invariant 0 <= i && i <= len(parts)
+    invariant ok == (forall j in range(0, i): valid_part(parts[j]))
+    decreases len(parts) - i
+  {
+    if !valid_part(parts[i]) {
+      ok = false
+    }
+    i += 1
+  }
+  ok
+}

@@ -1,0 +1,39 @@
+/// Length of the longest non-empty contiguous slice of xs summing to k, or 0.
+fn longest_subarray_sum(xs: List[Int], k: Int) -> Int
+  ensures result >= 0 && result <= len(xs)
+  ensures result > 0 ==> exists i in range(0, len(xs) - result + 1): sum(slice(xs, i, i + result)) == k
+  ensures forall i in range(0, len(xs)): forall j in range(i + 1, len(xs) + 1): sum(slice(xs, i, j)) == k ==> j - i <= result
+  example longest_subarray_sum([1, -1, 5, -2, 3], 3) == 4
+  example longest_subarray_sum([1, 2, 3], 7) == 0
+  example longest_subarray_sum([], 0) == 0
+  example longest_subarray_sum([0, 0, 0], 0) == 3
+  example longest_subarray_sum([-1, 2, -1, 2], 2) == 4
+{
+  var best = 0
+  var i = 0
+  while i < len(xs)
+    invariant 0 <= i && i <= len(xs) && 0 <= best && best <= len(xs)
+    invariant best > 0 ==> exists a in range(0, len(xs) - best + 1): sum(slice(xs, a, a + best)) == k
+    invariant forall a in range(0, i): forall b in range(a + 1, len(xs) + 1): sum(slice(xs, a, b)) == k ==> b - a <= best
+    decreases len(xs) - i
+  {
+    var j = i
+    var acc = 0
+    while j < len(xs)
+      invariant i <= j && j <= len(xs) && 0 <= best && best <= len(xs)
+      invariant acc == sum(slice(xs, i, j))
+      invariant best > 0 ==> exists a in range(0, len(xs) - best + 1): sum(slice(xs, a, a + best)) == k
+      invariant forall a in range(0, i): forall b in range(a + 1, len(xs) + 1): sum(slice(xs, a, b)) == k ==> b - a <= best
+      invariant forall b in range(i + 1, j + 1): sum(slice(xs, i, b)) == k ==> b - i <= best
+      decreases len(xs) - j
+    {
+      acc += xs[j]
+      j += 1
+      if acc == k && j - i > best {
+        best = j - i
+      }
+    }
+    i += 1
+  }
+  best
+}

@@ -1,0 +1,36 @@
+/// An accumulator loop proved correct for every input: the invariant ties `acc` to the prefix sum.
+fn total(xs: List[Int]) -> Int
+  ensures result == sum(xs)
+{
+  var acc = 0
+  var i = 0
+  while i < len(xs)
+    invariant 0 <= i && i <= len(xs) && acc == sum(slice(xs, 0, i))
+    decreases len(xs) - i
+  {
+    acc += xs[i]
+    i += 1
+  }
+  acc
+}
+
+/// Lower bound with a complete contract: z3 proves the result is uniquely determined.
+fn lower_bound(xs: List[Int], target: Int) -> Int
+  requires is_sorted(xs)
+  ensures 0 <= result && result <= len(xs)
+  ensures forall i in range(0, result): xs[i] < target
+  ensures forall i in range(result, len(xs)): xs[i] >= target
+{
+  var lo = 0
+  var hi = len(xs)
+  while lo < hi
+    invariant 0 <= lo && lo <= hi && hi <= len(xs)
+    invariant forall i in range(0, lo): xs[i] < target
+    invariant forall i in range(hi, len(xs)): xs[i] >= target
+    decreases hi - lo
+  {
+    let mid = lo + (hi - lo) / 2
+    if xs[mid] < target { lo = mid + 1 } else { hi = mid }
+  }
+  lo
+}

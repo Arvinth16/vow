@@ -1,0 +1,72 @@
+// Format an amount in integer cents as "[-]whole.cc" with comma thousands
+// separators in the whole part and exactly two decimal digits.
+
+/// Zero-pad a value in 0..99 to exactly two digits.
+fn pad2(n: Int) -> Str
+  requires 0 <= n && n < 100
+  ensures len(result) == 2
+  example pad2(0) == "00"
+  example pad2(5) == "05"
+  example pad2(9) == "09"
+  example pad2(10) == "10"
+  example pad2(42) == "42"
+  example pad2(99) == "99"
+{
+  if n < 10 {
+    "0" ++ to_str(n)
+  } else {
+    to_str(n)
+  }
+}
+
+/// Zero-pad a value in 0..999 to exactly three digits.
+fn pad3(n: Int) -> Str
+  requires 0 <= n && n < 1000
+  ensures len(result) == 3
+  example pad3(0) == "000"
+  example pad3(7) == "007"
+  example pad3(9) == "009"
+  example pad3(10) == "010"
+  example pad3(42) == "042"
+  example pad3(99) == "099"
+  example pad3(100) == "100"
+  example pad3(999) == "999"
+{
+  if n < 10 {
+    "00" ++ to_str(n)
+  } else if n < 100 {
+    "0" ++ to_str(n)
+  } else {
+    to_str(n)
+  }
+}
+
+/// Render a non-negative integer with comma thousands separators.
+fn group_digits(n: Int) -> Str
+  requires n >= 0
+  ensures replace(result, ",", "") == to_str(n)
+  decreases n
+  example group_digits(0) == "0"
+  example group_digits(999) == "999"
+  example group_digits(1000) == "1,000"
+  example group_digits(123456789) == "123,456,789"
+{
+  if n < 1000 {
+    to_str(n)
+  } else {
+    group_digits(n / 1000) ++ "," ++ pad3(n % 1000)
+  }
+}
+
+/// Format integer cents as a decimal currency string.
+fn format_cents(cents: Int) -> Str
+  ensures replace(result, ",", "") == (if cents < 0 { "-" } else { "" }) ++ to_str(abs(cents) / 100) ++ "." ++ pad2(abs(cents) % 100)
+  example format_cents(0) == "0.00"
+  example format_cents(-5) == "-0.05"
+  example format_cents(100000) == "1,000.00"
+  example format_cents(-123456789) == "-1,234,567.89"
+{
+  let a = abs(cents)
+  let sign = if cents < 0 { "-" } else { "" }
+  sign ++ group_digits(a / 100) ++ "." ++ pad2(a % 100)
+}

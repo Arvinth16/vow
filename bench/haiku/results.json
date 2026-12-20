@@ -1,0 +1,194 @@
+{
+  "runs_hard": {
+    "plain": {
+      "semver_compare": {
+        "task": "semver_compare",
+        "passed": 406,
+        "total": 406,
+        "failures": []
+      },
+      "add_months": {
+        "task": "add_months",
+        "passed": 406,
+        "total": 406,
+        "failures": []
+      },
+      "iso_week": {
+        "task": "iso_week",
+        "passed": 407,
+        "total": 407,
+        "failures": []
+      },
+      "ipv4_strict": {
+        "task": "ipv4_strict",
+        "passed": 409,
+        "total": 409,
+        "failures": []
+      },
+      "csv_split": {
+        "task": "csv_split",
+        "passed": 410,
+        "total": 410,
+        "failures": []
+      },
+      "roman_to_int": {
+        "task": "roman_to_int",
+        "passed": 410,
+        "total": 410,
+        "failures": []
+      },
+      "uk_income_tax": {
+        "task": "uk_income_tax",
+        "passed": 408,
+        "total": 408,
+        "failures": []
+      },
+      "glob_match": {
+        "task": "glob_match",
+        "passed": 411,
+        "total": 411,
+        "failures": []
+      },
+      "word_wrap": {
+        "task": "word_wrap",
+        "passed": 407,
+        "total": 407,
+        "failures": []
+      },
+      "format_cents": {
+        "task": "format_cents",
+        "passed": 407,
+        "total": 407,
+        "failures": []
+      }
+    },
+    "vow": {
+      "semver_compare": {
+        "task": "semver_compare",
+        "passed": 406,
+        "total": 406,
+        "failures": []
+      },
+      "add_months": {
+        "task": "add_months",
+        "passed": 406,
+        "total": 406,
+        "failures": []
+      },
+      "iso_week": {
+        "task": "iso_week",
+        "passed": 407,
+        "total": 407,
+        "failures": []
+      },
+      "ipv4_strict": {
+        "task": "ipv4_strict",
+        "passed": 409,
+        "total": 409,
+        "failures": []
+      },
+      "csv_split": {
+        "task": "csv_split",
+        "passed": 410,
+        "total": 410,
+        "failures": []
+      },
+      "roman_to_int": {
+        "task": "roman_to_int",
+        "passed": 410,
+        "total": 410,
+        "failures": []
+      },
+      "uk_income_tax": {
+        "task": "uk_income_tax",
+        "passed": 408,
+        "total": 408,
+        "failures": []
+      },
+      "glob_match": {
+        "task": "glob_match",
+        "passed": 411,
+        "total": 411,
+        "failures": []
+      },
+      "word_wrap": {
+        "task": "word_wrap",
+        "passed": 407,
+        "total": 407,
+        "failures": []
+      },
+      "format_cents": {
+        "task": "format_cents",
+        "passed": 407,
+        "total": 407,
+        "failures": []
+      }
+    }
+  },
+  "runs_large": {
+    "plain": {
+      "process_ledger": {
+        "task": "process_ledger",
+        "passed": 405,
+        "total": 405,
+        "failures": []
+      },
+      "eval_expr": {
+        "task": "eval_expr",
+        "passed": 412,
+        "total": 412,
+        "failures": []
+      },
+      "token_bucket": {
+        "task": "token_bucket",
+        "passed": 404,
+        "total": 404,
+        "failures": []
+      },
+      "text_justify": {
+        "task": "text_justify",
+        "passed": 404,
+        "total": 404,
+        "failures": []
+      },
+      "bowling_score": {
+        "task": "bowling_score",
+        "passed": 408,
+        "total": 408,
+        "failures": []
+      }
+    },
+    "vow": {
+      "process_ledger": {
+        "task": "process_ledger",
+        "passed": 405,
+        "total": 405,
+        "failures": []
+      },
+      "eval_expr": {
+        "task": "eval_expr",
+        "passed": 412,
+        "total": 412,
+        "failures": []
+      },
+      "token_bucket": {
+        "task": "token_bucket",
+        "passed": 404,
+        "total": 404,
+        "failures": []
+      },
+      "text_justify": {
+        "task": "text_justify",
+        "passed": 404,
+        "total": 404,
+        "failures": []
+      },
+      "bowling_score": {
+        "task": "bowling_score",
+        "passed": 408,
+        "total": 408,
+        "failures": []
+      }
+    }
+  }
+}

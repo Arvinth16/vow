@@ -1,0 +1,131 @@
+/// Value of one Roman digit symbol. Unknown symbols give 0.
+fn symbol_value(c: Str) -> Int
+  ensures result >= 0 && result <= 1000
+  example symbol_value("I") == 1
+  example symbol_value("V") == 5
+  example symbol_value("X") == 10
+  example symbol_value("L") == 50
+  example symbol_value("C") == 100
+  example symbol_value("D") == 500
+  example symbol_value("M") == 1000
+  example symbol_value("Q") == 0
+{
+  match c {
+    "I" => 1,
+    "V" => 5,
+    "X" => 10,
+    "L" => 50,
+    "C" => 100,
+    "D" => 500,
+    "M" => 1000,
+    _ => 0,
+  }
+}
+
+/// Subtractive decoding. Total: it returns the right value for every
+/// canonical numeral; other strings get some Int that the caller re-checks.
+fn decode(s: Str) -> Int
+  example decode("MCMXCIV") == 1994
+  example decode("XLIX") == 49
+  example decode("MMMCMXCIX") == 3999
+  example decode("I") == 1
+  example decode("") == 0
+{
+  let cs = chars(s)
+  var total = 0
+  var i = 0
+  while i < len(cs)
+    invariant 0 <= i && i <= len(cs)
+    decreases len(cs) - i
+  {
+    let v = symbol_value(cs[i])
+    let nxt = if i + 1 < len(cs) { symbol_value(cs[i + 1]) } else { 0 }
+    if v < nxt {
+      total = total - v
+    } else {
+      total = total + v
+    }
+    i += 1
+  }
+  total
+}
+
+/// The standard-form digit for one decimal place (0..9).
+fn digit_roman(d: Int, one: Str, five: Str, ten: Str) -> Str
+  requires 0 <= d && d <= 9
+  example digit_roman(0, "I", "V", "X") == ""
+  example digit_roman(1, "I", "V", "X") == "I"
+  example digit_roman(2, "I", "V", "X") == "II"
+  example digit_roman(3, "I", "V", "X") == "III"
+  example digit_roman(4, "I", "V", "X") == "IV"
+  example digit_roman(5, "I", "V", "X") == "V"
+  example digit_roman(6, "I", "V", "X") == "VI"
+  example digit_roman(7, "I", "V", "X") == "VII"
+  example digit_roman(8, "I", "V", "X") == "VIII"
+  example digit_roman(9, "I", "V", "X") == "IX"
+  example digit_roman(9, "X", "L", "C") == "XC"
+  example digit_roman(4, "X", "L", "C") == "XL"
+{
+  match d {
+    0 => "",
+    1 => one,
+    2 => one ++ one,
+    3 => one ++ one ++ one,
+    4 => one ++ five,
+    5 => five,
+    6 => five ++ one,
+    7 => five ++ one ++ one,
+    8 => five ++ one ++ one ++ one,
+    _ => one ++ ten,
+  }
+}
+
+/// Standard-form Roman numeral for 1..3999.
+fn roman_of(n: Int) -> Str
+  requires 1 <= n && n <= 3999
+  example roman_of(1) == "I"
+  example roman_of(2) == "II"
+  example roman_of(9) == "IX"
+  example roman_of(49) == "XLIX"
+  example roman_of(999) == "CMXCIX"
+  example roman_of(1000) == "M"
+  example roman_of(1994) == "MCMXCIV"
+  example roman_of(2000) == "MM"
+  example roman_of(3000) == "MMM"
+  example roman_of(3999) == "MMMCMXCIX"
+{
+  let th = n / 1000
+  let thousands = match th {
+    0 => "",
+    1 => "M",
+    2 => "MM",
+    _ => "MMM",
+  }
+  thousands ++ digit_roman(n / 100 % 10, "C", "D", "M") ++ digit_roman(n / 10 % 10, "X", "L", "C") ++ digit_roman(n % 10, "I", "V", "X")
+}
+
+/// Value of s if s is a Roman numeral in standard form for 1..3999, else None.
+fn roman_to_int(s: Str) -> Option[Int]
+  ensures match result {
+    Some(n) => 1 <= n && n <= 3999 && roman_of(n) == s,
+    None => !(exists n in range(1, 4000): roman_of(n) == s),
+  }
+  example roman_to_int("I") == Some(1)
+  example roman_to_int("II") == Some(2)
+  example roman_to_int("MCMXCIV") == Some(1994)
+  example roman_to_int("XLIX") == Some(49)
+  example roman_to_int("MMMCMXCIX") == Some(3999)
+  example roman_to_int("IIII") == None
+  example roman_to_int("IC") == None
+  example roman_to_int("VX") == None
+  example roman_to_int("MMMM") == None
+  example roman_to_int("") == None
+  example roman_to_int("mcmxciv") == None
+{
+  let n = decode(s)
+  if 1 <= n && n <= 3999 && roman_of(n) == s {
+    Some(n)
+  } else {
+    None
+  }
+}

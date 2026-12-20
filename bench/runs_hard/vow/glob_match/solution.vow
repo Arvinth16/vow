@@ -1,0 +1,183 @@
+/// Index of the first "]" at or after `from`, or -1 if none.
+fn find_close(pc: List[Str], from: Int) -> Int
+  requires from >= 0
+  ensures result == -1 || (from <= result && result < len(pc) && pc[result] == "]")
+  ensures result >= from || result == -1
+  example find_close(["[", "a", "]"], 1) == 2
+  example find_close(["[", "a"], 1) == -1
+  decreases len(pc) - from
+{
+  if from >= len(pc) {
+    return -1
+  }
+  if pc[from] == "]" {
+    return from
+  }
+  find_close(pc, from + 1)
+}
+
+/// Code-point range test on single characters.
+fn in_range(a: Str, b: Str, c: Str) -> Bool
+  ensures a == b ==> (result == (c == a))
+  example in_range("a", "z", "m") == true
+  example in_range("a", "z", "a") == true
+  example in_range("a", "z", "z") == true
+  example in_range("b", "d", "a") == false
+  example in_range("b", "d", "e") == false
+{
+  a <= c && c <= b
+}
+
+/// Does character c belong to the class spelled by pc[k..hi)?
+fn in_class(pc: List[Str], k: Int, hi: Int, c: Str) -> Bool
+  requires 0 <= k && k <= hi && hi <= len(pc)
+  ensures k >= hi ==> !result
+  ensures k + 1 == hi ==> (result == (pc[k] == c))
+  example in_class(["a", "-", "z"], 0, 3, "m") == true
+  example in_class(["a", "-", "z"], 0, 3, "a") == true
+  example in_class(["a", "-", "z"], 0, 3, "z") == true
+  example in_class(["a", "-", "z"], 0, 3, "-") == false
+  example in_class(["a", "-", "c", "x"], 0, 4, "x") == true
+  example in_class(["a", "-", "c", "x"], 0, 4, "d") == false
+  example in_class(["x", "a", "-", "c"], 0, 4, "b") == true
+  example in_class(["x", "a", "-", "c"], 0, 4, "-") == false
+  example in_class(["a", "-", "c"], 1, 3, "b") == false
+  example in_class(["a", "-", "c", "-", "x"], 0, 5, "d") == false
+  example in_class(["a", "-"], 0, 2, "-") == true
+  example in_class(["a", "-"], 0, 2, "b") == false
+  example in_class(["a", "b"], 0, 2, "c") == false
+  decreases hi - k
+{
+  if k >= hi {
+    return false
+  }
+  if k + 2 < hi && pc[k + 1] == "-" {
+    if in_range(pc[k], pc[k + 2], c) {
+      return true
+    }
+    return in_class(pc, k + 3, hi, c)
+  }
+  if pc[k] == c {
+    return true
+  }
+  in_class(pc, k + 1, hi, c)
+}
+
+fn go(pc: List[Str], sc: List[Str], i: Int, j: Int) -> Bool
+  requires 0 <= i && i <= len(pc) && 0 <= j && j <= len(sc)
+  ensures i >= len(pc) ==> (result == (j >= len(sc)))
+  ensures (i < len(pc) && j >= len(sc) && pc[i] != "*") ==> !result
+  example go(["a"], ["a"], 0, 0) == true
+  example go(["a"], [], 0, 0) == false
+  example go(["?"], [], 0, 0) == false
+  example go(["a", "b"], ["b"], 1, 0) == true
+  example go([], [], 0, 0) == true
+  example go(["[", "!", "]"], ["!"], 0, 0) == false
+  example go(["[", "!", "]"], ["[", "!", "]"], 0, 0) == true
+  example go(["[", "a", "]"], ["["], 0, 0) == false
+  example go(["[", "]"], ["[", "]"], 0, 0) == true
+  example go(["x", "[", "]"], ["x", "[", "]"], 0, 0) == true
+  example go(["[", "!", "a", "]"], ["!"], 0, 0) == true
+  example go(["[", "!", "a", "]"], ["["], 0, 0) == true
+  example go(["x", "[", "!", "a", "]"], ["x", "b"], 0, 0) == true
+  example go(["x", "[", "!", "a", "]"], ["x", "a"], 0, 0) == false
+  example go(["x", "[", "a", "]"], ["x", "a"], 0, 0) == true
+  example go(["x", "[", "a", "]"], ["x", "b"], 0, 0) == false
+  example go(["[", "!", "a", "]"], ["z", "b"], 0, 1) == true
+  example go(["[", "!", "a", "]"], ["z", "a"], 0, 1) == false
+  example go(["[", "!", "a", "]"], ["a", "z", "z"], 0, 1) == false
+  example go(["a", "["], ["a", "["], 0, 0) == true
+  example go(["[", "!"], ["[", "!"], 0, 0) == true
+  example go(["[", "!"], ["!"], 0, 0) == false
+  example go(["z", "z", "[", "a", "]"], ["z", "z", "a"], 0, 0) == true
+  example go(["[", "!", "a", "]", "["], ["b", "["], 0, 0) == true
+  example go(["[", "!", "]", "a", "]"], ["b"], 0, 0) == false
+  example go(["[", "!", "]", "a", "]"], ["a"], 0, 0) == false
+  example go(["?", "b"], ["a", "b"], 0, 0) == true
+  example go(["?", "b"], ["a", "c"], 0, 0) == false
+  example go(["a"], ["?"], 0, 0) == false
+  example go(["?"], ["a", "b"], 0, 0) == false
+  example go(["?", "?"], ["a"], 0, 0) == false
+  example go(["a", "?"], ["z", "a", "c"], 0, 1) == true
+  example go(["x", "?", "b"], ["x", "a", "b"], 0, 0) == true
+  example go(["?", "b"], ["x", "a", "b"], 0, 1) == true
+  example go([], ["a", "b"], 0, 2) == true
+  example go(["a", "b"], ["a"], 2, 0) == false
+  example go(["x", "*", "b"], ["a", "b"], 1, 0) == true
+  example go(["a"], ["b"], 0, 0) == false
+  example go(["x", "a", "b"], ["x", "a", "b"], 0, 0) == true
+  example go(["a", "b", "c"], ["a", "b", "d"], 0, 0) == false
+  example go(["a", "b", "c"], ["b", "c"], 1, 0) == true
+  example go(["b", "c"], ["a", "b", "c"], 0, 1) == true
+  example go([], ["a"], 0, 0) == false
+  example go(["*"], [], 0, 0) == true
+  example go(["*", "a"], ["b", "a"], 0, 0) == true
+  example go(["*", "a"], ["b"], 0, 0) == false
+  example go(["a"], ["a", "a"], 0, 0) == false
+  example go(["a", "a"], ["a"], 0, 0) == false
+  example go(["a", "b"], ["x", "b"], 1, 1) == true
+  example go(["[", "a", "]"], ["a"], 0, 0) == true
+  example go(["[", "!", "a", "]"], ["b"], 0, 0) == true
+  decreases (len(pc) - i) + (len(sc) - j)
+{
+  if i >= len(pc) {
+    return j >= len(sc)
+  }
+  let p = pc[i]
+  if p == "*" {
+    if go(pc, sc, i + 1, j) {
+      return true
+    }
+    if j < len(sc) {
+      return go(pc, sc, i, j + 1)
+    }
+    return false
+  }
+  if j >= len(sc) {
+    return false
+  }
+  let c = sc[j]
+  if p == "?" {
+    return go(pc, sc, i + 1, j + 1)
+  }
+  if p == "[" {
+    let neg = i + 1 < len(pc) && pc[i + 1] == "!"
+    let lo = if neg { i + 2 } else { i + 1 }
+    let e = find_close(pc, lo)
+    if e > lo {
+      let inside = in_class(pc, lo, e, c)
+      if inside != neg {
+        return go(pc, sc, e + 1, j + 1)
+      }
+      return false
+    }
+  }
+  if p == c {
+    return go(pc, sc, i + 1, j + 1)
+  }
+  false
+}
+
+/// Whole-string glob match with *, ?, and [..] / [!..] classes.
+fn glob_match(pattern: Str, s: Str) -> Bool
+  ensures pattern == "*" ==> result
+  ensures (!contains(chars(pattern), "*") && !contains(chars(pattern), "[") && !contains(chars(pattern), "?")) ==> (result == (pattern == s))
+  ensures pattern == "" ==> (result == (s == ""))
+  example glob_match("a*b", "axxb") == true
+  example glob_match("[!ab]", "a") == false
+  example glob_match("[a-]", "-") == true
+  example glob_match("[", "[") == true
+  example glob_match("[]", "[]") == true
+  example glob_match("[]", "]") == false
+  example glob_match("a?c", "abc") == true
+  example glob_match("a?c", "ac") == false
+  example glob_match("[a-c]x", "bx") == true
+  example glob_match("[a-c]x", "dx") == false
+  example glob_match("[!a-c]", "d") == true
+  example glob_match("[!]", "!") == false
+  example glob_match("[!]", "[!]") == true
+  example glob_match("[!]a]", "b") == false
+  example glob_match("*a*b", "xaxxb") == true
+{
+  go(chars(pattern), chars(s), 0, 0)
+}

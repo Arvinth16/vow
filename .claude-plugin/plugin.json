@@ -1,0 +1,10 @@
+{
+  "name": "vow",
+  "version": "0.1.3",
+  "description": "Verified code by default: Claude writes logic in Vow, a contract-first language for AI agents, then proves it with z3, property-tests every contract, mutation-audits contract strength, and compiles to Python. A Stop hook blocks 'done' while verification fails.",
+  "author": { "name": "Arvinth16", "url": "https://github.com/Arvinth16" },
+  "homepage": "https://github.com/Arvinth16/vow",
+  "repository": "https://github.com/Arvinth16/vow",
+  "license": "Apache-2.0",
+  "keywords": ["verification", "contracts", "formal-methods", "z3", "property-testing", "mutation-testing", "rust", "rattle"]
+}

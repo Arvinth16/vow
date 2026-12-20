@@ -1,0 +1,92 @@
+fn is_digit(c: Str) -> Bool
+  ensures result == (c == "0" || c == "1" || c == "2" || c == "3" || c == "4" || c == "5" || c == "6" || c == "7" || c == "8" || c == "9")
+  example is_digit("7")
+  example !is_digit("a")
+  example !is_digit("")
+  example !is_digit("12")
+{
+  c == "0" || c == "1" || c == "2" || c == "3" || c == "4" || c == "5" || c == "6" || c == "7" || c == "8" || c == "9"
+}
+
+fn all_digits(cs: List[Str]) -> Bool
+  ensures result == (forall i in range(0, len(cs)): is_digit(cs[i]))
+  example all_digits(["1", "2"])
+  example !all_digits(["1", "x"])
+{
+  var ok = true
+  var i = 0
+  while i < len(cs)
+    invariant 0 <= i && i <= len(cs) && (ok == (forall j in range(0, i): is_digit(cs[j])))
+    decreases len(cs) - i
+  {
+    if !is_digit(cs[i]) {
+      ok = false
+    }
+    i += 1
+  }
+  ok
+}
+
+fn part_ok(p: Str) -> Bool
+  ensures result == (is_some(parse_int(p)) && unwrap_or(parse_int(p), -1) >= 0 && unwrap_or(parse_int(p), -1) <= 255 && to_str(unwrap_or(parse_int(p), -1)) == p)
+  example part_ok("0")
+  example part_ok("255")
+  example part_ok("10")
+  example !part_ok("256")
+  example !part_ok("01")
+  example !part_ok("00")
+  example !part_ok("")
+  example !part_ok("1234")
+  example !part_ok("-1")
+  example !part_ok("+1")
+  example !part_ok(" 1")
+  example !part_ok("a")
+{
+  let cs = chars(p)
+  let n = len(cs)
+  if n < 1 || n > 3 {
+    return false
+  }
+  if !all_digits(cs) {
+    return false
+  }
+  if n > 1 && cs[0] == "0" {
+    return false
+  }
+  match parse_int(p) {
+    Some(v) => v >= 0 && v <= 255,
+    None => false,
+  }
+}
+
+fn ipv4_strict(s: Str) -> Bool
+  ensures result == (len(split(s, ".")) == 4 && (forall i in range(0, len(split(s, "."))): part_ok(split(s, ".")[i])))
+  ensures result ==> count(chars(s), ".") == 3
+  example ipv4_strict("0.0.0.0")
+  example ipv4_strict("255.255.255.255")
+  example ipv4_strict("192.168.1.10")
+  example !ipv4_strict("01.1.1.1")
+  example !ipv4_strict("256.1.1.1")
+  example !ipv4_strict("1.1.1")
+  example !ipv4_strict("1.1.1.1.1")
+  example !ipv4_strict("1..1.1")
+  example !ipv4_strict("1.1.1.")
+  example !ipv4_strict("")
+  example !ipv4_strict(" 1.1.1.1")
+  example !ipv4_strict("1.1.1.a")
+  example !ipv4_strict("1.1.1.-1")
+  example !ipv4_strict("1.1.1.1 ")
+  example !ipv4_strict("1.1.1.1000")
+  example !ipv4_strict("1.1.256.1")
+  example !ipv4_strict("1.1.01.1")
+  example !ipv4_strict("1.256.1.1")
+  example !ipv4_strict("1.1.1.256")
+  example !ipv4_strict("1.1.x.1")
+  example ipv4_strict("1.2.3.4")
+{
+  let parts = split(s, ".")
+  if len(parts) != 4 {
+    return false
+  }
+  part_ok(parts[0]) && part_ok(parts[1]) && part_ok(parts[2]) && part_ok(parts[3])
+}

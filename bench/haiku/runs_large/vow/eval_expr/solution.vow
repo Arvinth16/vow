@@ -1,0 +1,269 @@
+// eval_expr: evaluate an integer arithmetic expression.
+// Grammar (whole input must match):
+//   expr   := term (("+" | "-") term)*
+//   term   := factor (("*" | "/") factor)*
+//   factor := "-" factor | "(" expr ")" | number
+// Division truncates toward zero; division by zero or any invalid input gives None.
+
+struct Res {
+  value: Int,
+  pos: Int,
+}
+
+/// Is this one-character string an ASCII digit?
+fn is_digit(c: Str) -> Bool
+  ensures result ==> len(c) == 1
+  example is_digit("0") == true
+  example is_digit("7") == true
+  example is_digit("a") == false
+  example is_digit(" ") == false
+  example is_digit("9") == true
+  example is_digit(":") == false
+  example is_digit("10") == false
+  example is_digit("") == false
+{
+  len(c) == 1 && c >= "0" && c <= "9"
+}
+
+/// Value of a one-character ASCII digit (0 for anything else; callers check is_digit first).
+fn digit_value(c: Str) -> Int
+  ensures 0 <= result && result <= 9
+  example digit_value("0") == 0
+  example digit_value("1") == 1
+  example digit_value("2") == 2
+  example digit_value("3") == 3
+  example digit_value("4") == 4
+  example digit_value("5") == 5
+  example digit_value("6") == 6
+  example digit_value("7") == 7
+  example digit_value("8") == 8
+  example digit_value("9") == 9
+  example digit_value("x") == 0
+{
+  match c {
+    "0" => 0,
+    "1" => 1,
+    "2" => 2,
+    "3" => 3,
+    "4" => 4,
+    "5" => 5,
+    "6" => 6,
+    "7" => 7,
+    "8" => 8,
+    "9" => 9,
+    _ => 0,
+  }
+}
+
+/// Characters allowed in a valid expression.
+fn is_tok_char(c: Str) -> Bool
+  ensures result ==> len(c) == 1
+  example is_tok_char("+") == true
+  example is_tok_char("x") == false
+{
+  c == "+" || c == "-" || c == "*" || c == "/" || c == "(" || c == ")" || c == " " || is_digit(c)
+}
+
+/// Integer division truncating toward zero.
+fn div_trunc(a: Int, b: Int) -> Int
+  requires b != 0
+  ensures abs(result) * abs(b) <= abs(a) && abs(a) < (abs(result) + 1) * abs(b)
+  ensures result == 0 || ((result > 0) == ((a > 0) == (b > 0)))
+  example div_trunc(7, 2) == 3
+  example div_trunc(-7, 2) == -3
+  example div_trunc(7, -2) == -3
+  example div_trunc(-6, -3) == 2
+  example div_trunc(0, 5) == 0
+{
+  let q = abs(a) / abs(b)
+  if (a < 0) == (b < 0) { q } else { 0 - q }
+}
+
+/// Skip ASCII spaces starting at pos.
+fn skip_sp(cs: List[Str], pos: Int) -> Int
+  requires 0 <= pos && pos <= len(cs)
+  ensures pos <= result && result <= len(cs)
+  decreases len(cs) - pos
+{
+  if pos < len(cs) && cs[pos] == " " {
+    skip_sp(cs, pos + 1)
+  } else {
+    pos
+  }
+}
+
+/// Read the rest of a digit run; acc is the value so far.
+fn read_digits(cs: List[Str], pos: Int, acc: Int) -> Res
+  requires 0 <= pos && pos <= len(cs)
+  ensures pos <= result.pos && result.pos <= len(cs)
+  decreases len(cs) - pos
+{
+  if pos < len(cs) && is_digit(cs[pos]) {
+    read_digits(cs, pos + 1, acc * 10 + digit_value(cs[pos]))
+  } else {
+    Res { value: acc, pos: pos }
+  }
+}
+
+// Measures: each call edge strictly decreases
+//   8 * (len(cs) - pos) + level, with factor 0, term_tail 1, term 2, expr_tail 3, expr 4.
+
+/// factor := "-" factor | "(" expr ")" | number
+fn parse_factor(cs: List[Str], pos: Int) -> Option[Res]
+  requires 0 <= pos && pos <= len(cs)
+  ensures match result {
+    Some(r) => pos < r.pos && r.pos <= len(cs),
+    None => true,
+  }
+  decreases 8 * (len(cs) - pos)
+{
+  let p = skip_sp(cs, pos)
+  if p >= len(cs) {
+    None
+  } else if cs[p] == "-" {
+    match parse_factor(cs, p + 1) {
+      None => None,
+      Some(f) => Some(Res { value: 0 - f.value, pos: f.pos }),
+    }
+  } else if cs[p] == "(" {
+    match parse_expr(cs, p + 1) {
+      None => None,
+      Some(e) => {
+        let q = skip_sp(cs, e.pos)
+        if q < len(cs) && cs[q] == ")" {
+          Some(Res { value: e.value, pos: q + 1 })
+        } else {
+          None
+        }
+      },
+    }
+  } else if is_digit(cs[p]) {
+    Some(read_digits(cs, p + 1, digit_value(cs[p])))
+  } else {
+    None
+  }
+}
+
+/// Tail of a term: zero or more ("*" | "/") factor, left-associative.
+fn term_tail(cs: List[Str], acc: Int, pos: Int) -> Option[Res]
+  requires 0 <= pos && pos <= len(cs)
+  ensures match result {
+    Some(r) => pos <= r.pos && r.pos <= len(cs),
+    None => true,
+  }
+  decreases 8 * (len(cs) - pos) + 1
+{
+  let p = skip_sp(cs, pos)
+  if p < len(cs) && (cs[p] == "*" || cs[p] == "/") {
+    match parse_factor(cs, p + 1) {
+      None => None,
+      Some(f) => {
+        if cs[p] == "*" {
+          term_tail(cs, acc * f.value, f.pos)
+        } else if f.value == 0 {
+          None
+        } else {
+          term_tail(cs, div_trunc(acc, f.value), f.pos)
+        }
+      },
+    }
+  } else {
+    Some(Res { value: acc, pos: p })
+  }
+}
+
+/// term := factor ("*" | "/" factor)*
+fn parse_term(cs: List[Str], pos: Int) -> Option[Res]
+  requires 0 <= pos && pos <= len(cs)
+  ensures match result {
+    Some(r) => pos < r.pos && r.pos <= len(cs),
+    None => true,
+  }
+  decreases 8 * (len(cs) - pos) + 2
+{
+  match parse_factor(cs, pos) {
+    None => None,
+    Some(f) => term_tail(cs, f.value, f.pos),
+  }
+}
+
+/// Tail of an expression: zero or more ("+" | "-") term, left-associative.
+fn expr_tail(cs: List[Str], acc: Int, pos: Int) -> Option[Res]
+  requires 0 <= pos && pos <= len(cs)
+  ensures match result {
+    Some(r) => pos <= r.pos && r.pos <= len(cs),
+    None => true,
+  }
+  decreases 8 * (len(cs) - pos) + 3
+{
+  let p = skip_sp(cs, pos)
+  if p < len(cs) && (cs[p] == "+" || cs[p] == "-") {
+    match parse_term(cs, p + 1) {
+      None => None,
+      Some(t) => {
+        if cs[p] == "+" {
+          expr_tail(cs, acc + t.value, t.pos)
+        } else {
+          expr_tail(cs, acc - t.value, t.pos)
+        }
+      },
+    }
+  } else {
+    Some(Res { value: acc, pos: p })
+  }
+}
+
+/// expr := term (("+" | "-") term)*
+fn parse_expr(cs: List[Str], pos: Int) -> Option[Res]
+  requires 0 <= pos && pos <= len(cs)
+  ensures match result {
+    Some(r) => pos < r.pos && r.pos <= len(cs),
+    None => true,
+  }
+  decreases 8 * (len(cs) - pos) + 4
+{
+  match parse_term(cs, pos) {
+    None => None,
+    Some(t) => expr_tail(cs, t.value, t.pos),
+  }
+}
+
+/// Evaluate an integer expression; None if invalid or divides by zero.
+fn eval_expr(s: Str) -> Option[Int]
+  ensures trim(s) == "" ==> is_none(result)
+  ensures (exists c in chars(s): !is_tok_char(c)) ==> is_none(result)
+  example eval_expr("1+2*3") == Some(7)
+  example eval_expr("(1+2)*3") == Some(9)
+  example eval_expr("-7/2") == Some(-3)
+  example eval_expr("10/3*3") == Some(9)
+  example eval_expr("--3") == Some(3)
+  example eval_expr("2*(3") == None
+  example eval_expr("1/0") == None
+  example eval_expr("") == None
+  example eval_expr("   ") == None
+  example eval_expr("1 2") == None
+  example eval_expr(" 42 ") == Some(42)
+  example eval_expr("7/-2") == Some(-3)
+  example eval_expr("1-2-3") == Some(-4)
+  example eval_expr("8/2/2") == Some(2)
+  example eval_expr("1+") == None
+  example eval_expr("1x") == None
+  example eval_expr("( 1 )") == Some(1)
+  example eval_expr("  -  7  /  2 ") == Some(-3)
+  example eval_expr("1 + 2 * ( 3 - 4 ) ") == Some(-1)
+  example eval_expr("( 2 + 3 ) * ( 4 - 1 ) / 5") == Some(3)
+  example eval_expr("1 +  -2") == Some(-1)
+  example eval_expr("12 * 3") == Some(36)
+  example eval_expr("0") == Some(0)
+  example eval_expr("100000000000000000000 * 100000000000000000000") == Some(10000000000000000000000000000000000000000)
+  example eval_expr("5 / 0 + 1") == None
+  example eval_expr("(1") == None
+  example eval_expr("1)") == None
+  example eval_expr("*3") == None
+{
+  let cs = chars(s)
+  match parse_expr(cs, 0) {
+    None => None,
+    Some(r) => if skip_sp(cs, r.pos) == len(cs) { Some(r.value) } else { None },
+  }
+}

@@ -1,0 +1,7 @@
+/// A classic AI bug: average of an empty list divides by zero.
+/// `vow verify` refutes the division with the counterexample xs = [] and confirms it by running it.
+fn average(xs: List[Int]) -> Int
+  ensures result * len(xs) <= sum(xs)
+{
+  sum(xs) / len(xs)
+}

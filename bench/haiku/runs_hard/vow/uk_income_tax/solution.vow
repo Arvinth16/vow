@@ -1,0 +1,63 @@
+// Simplified UK income tax, in whole pounds.
+
+/// Personal allowance: 12570, reduced by 1 for every 2 pounds of income above 100000, never below 0.
+fn personal_allowance(income: Int) -> Int
+  requires income >= 0
+  ensures result >= 0 && result <= 12570
+  ensures income <= 100000 ==> result == 12570
+  ensures income > 100000 ==> result == max(0, 12570 - (income - 100000) / 2)
+  example personal_allowance(0) == 12570
+  example personal_allowance(100000) == 12570
+  example personal_allowance(110000) == 7570
+  example personal_allowance(150000) == 0
+{
+  if income <= 100000 {
+    12570
+  } else {
+    max(0, 12570 - (income - 100000) / 2)
+  }
+}
+
+/// Taxable income: income minus the personal allowance, never below 0.
+fn taxable_income(income: Int) -> Int
+  requires income >= 0
+  ensures result >= 0
+  ensures income <= 100000 ==> result == max(0, income - 12570)
+  ensures income > 100000 ==> result == max(0, income - max(0, 12570 - (income - 100000) / 2))
+  example taxable_income(12570) == 0
+  example taxable_income(50270) == 37700
+  example taxable_income(150000) == 150000
+{
+  max(0, income - personal_allowance(income))
+}
+
+/// Tax in pence-free units of 1/100 pound: 20% to 37700, 40% from 37700 to 125140, 45% above 125140.
+fn band_total_hundredths(taxable: Int) -> Int
+  requires taxable >= 0
+  ensures result >= 0
+  ensures result == 20 * min(taxable, 37700) + 40 * max(0, min(taxable, 125140) - 37700) + 45 * max(0, taxable - 125140)
+  example band_total_hundredths(0) == 0
+  example band_total_hundredths(37700) == 754000
+  example band_total_hundredths(125140) == 754000 + 40 * 87440
+  example band_total_hundredths(150000) == 754000 + 3497600 + 45 * 24860
+{
+  let b1 = min(taxable, 37700)
+  let b2 = max(0, min(taxable, 125140) - 37700)
+  let b3 = max(0, taxable - 125140)
+  20 * b1 + 40 * b2 + 45 * b3
+}
+
+/// Income tax in whole pounds, rounded down.
+fn uk_income_tax(income: Int) -> Int
+  requires income >= 0
+  ensures result >= 0
+  ensures income <= 100000 ==> 100 * result <= 20 * min(max(0, income - 12570), 37700) + 40 * max(0, min(max(0, income - 12570), 125140) - 37700) + 45 * max(0, max(0, income - 12570) - 125140)
+  ensures income <= 100000 ==> 100 * result > 20 * min(max(0, income - 12570), 37700) + 40 * max(0, min(max(0, income - 12570), 125140) - 37700) + 45 * max(0, max(0, income - 12570) - 125140) - 100
+  ensures income > 100000 ==> 100 * result <= 20 * min(max(0, income - max(0, 12570 - (income - 100000) / 2)), 37700) + 40 * max(0, min(max(0, income - max(0, 12570 - (income - 100000) / 2)), 125140) - 37700) + 45 * max(0, max(0, income - max(0, 12570 - (income - 100000) / 2)) - 125140)
+  ensures income > 100000 ==> 100 * result > 20 * min(max(0, income - max(0, 12570 - (income - 100000) / 2)), 37700) + 40 * max(0, min(max(0, income - max(0, 12570 - (income - 100000) / 2)), 125140) - 37700) + 45 * max(0, max(0, income - max(0, 12570 - (income - 100000) / 2)) - 125140) - 100
+  example uk_income_tax(12570) == 0
+  example uk_income_tax(50270) == 7540
+  example uk_income_tax(150000) == 53703
+{
+  band_total_hundredths(taxable_income(income)) / 100
+}

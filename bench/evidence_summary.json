@@ -1,0 +1,18 @@
+{
+  "solutions": 25,
+  "obligations": 666,
+  "proved": 512,
+  "tested_inputs": 8900,
+  "examples": 713,
+  "mutants": 2613,
+  "mutants_killed": 2554,
+  "contract_lines": 1014,
+  "functions": 89,
+  "proved_pct": 76.9,
+  "mutation_score_pct": 97.7,
+  "verdicts": {
+    "PASS": 2,
+    "WARN": 23,
+    "FAIL": 0
+  }
+}

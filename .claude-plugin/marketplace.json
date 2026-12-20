@@ -1,0 +1,14 @@
+{
+  "name": "vow",
+  "owner": { "name": "Arvinth16" },
+  "metadata": { "description": "Vow: a contract-first programming language and verification skill for AI coding agents." },
+  "plugins": [
+    {
+      "name": "vow",
+      "source": "./",
+      "description": "Claude writes verified code: contracts, z3 proofs, contract-derived property tests, mutation audits, and a Stop hook that blocks unverified work.",
+      "version": "0.1.3",
+      "category": "development"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+/// Personal allowance: 12570, minus 1 per 2 pounds above 100000, never below 0.
+fn allowance(income: Int) -> Int
+  requires income >= 0
+  ensures result >= 0 && result <= 12570
+  ensures income <= 100000 ==> result == 12570
+  ensures income >= 125140 ==> result == 0
+  ensures income > 100000 && income < 125140 ==> 2 * result + (income - 100000) - (income - 100000) % 2 == 25140
+  ensures income > 100000 && income < 125140 ==> result == 12570 - (income - 100000) / 2
+  example allowance(100000) == 12570
+  example allowance(100001) == 12570
+  example allowance(100002) == 12569
+  example allowance(110000) == 7570
+  example allowance(125139) == 1
+  example allowance(125140) == 0
+  example allowance(125141) == 0
+  example allowance(0) == 12570
+  example allowance(99999) == 12570
+  example allowance(200000) == 0
+{
+  let red = if income > 100000 { (income - 100000) / 2 } else { 0 }
+  if 12570 - red > 0 { 12570 - red } else { 0 }
+}
+
+/// Taxable income: income minus allowance, never below 0.
+fn taxable(income: Int) -> Int
+  requires income >= 0
+  ensures result >= 0 && result <= income
+  ensures result == (if income > allowance(income) { income - allowance(income) } else { 0 })
+  example taxable(12570) == 0
+  example taxable(50270) == 37700
+  example taxable(150000) == 150000
+{
+  let a = allowance(income)
+  if income > a { income - a } else { 0 }
+}
+
+/// Tax in hundredths of a pound for a taxable amount.
+fn scaled_tax(t: Int) -> Int
+  requires t >= 0
+  ensures result >= 0
+  ensures t <= 37700 ==> result == 20 * t
+  ensures t >= 37700 && t <= 125140 ==> result == 754000 + 40 * (t - 37700)
+  ensures t >= 125140 ==> result == 754000 + 3497600 + 45 * (t - 125140)
+  example scaled_tax(0) == 0
+  example scaled_tax(37700) == 754000
+  example scaled_tax(37701) == 754040
+  example scaled_tax(125140) == 4251600
+  example scaled_tax(125141) == 4251645
+  example scaled_tax(150000) == 5370300
+{
+  let b1 = min(t, 37700)
+  let b2 = if t > 125140 { 125140 - 37700 } else if t > 37700 { t - 37700 } else { 0 }
+  let b3 = if t > 125140 { t - 125140 } else { 0 }
+  20 * b1 + 40 * b2 + 45 * b3
+}
+
+/// Income tax in whole pounds (rounded down).
+fn uk_income_tax(income: Int) -> Int
+  requires income >= 0
+  ensures result >= 0
+  ensures result <= income
+  ensures income <= 12570 ==> result == 0
+  ensures 100 * result <= scaled_tax(taxable(income)) && scaled_tax(taxable(income)) < 100 * result + 100
+  example uk_income_tax(0) == 0
+  example uk_income_tax(12570) == 0
+  example uk_income_tax(12571) == 0
+  example uk_income_tax(12575) == 1
+  example uk_income_tax(50270) == 7540
+  example uk_income_tax(100000) == 27432
+  example uk_income_tax(150000) == 53703
+{
+  scaled_tax(taxable(income)) / 100
+}

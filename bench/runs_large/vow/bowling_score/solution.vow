@@ -1,0 +1,122 @@
+/// Score of a complete ten-pin bowling game, or None if the rolls are not exactly one valid complete game.
+fn bowling_score(rolls: List[Int]) -> Option[Int]
+  ensures match result {
+    Some(n) => n >= 0 && n <= 300 && len(rolls) >= 12 && len(rolls) <= 21,
+    None => true,
+  }
+  ensures is_some(result) ==> (forall i in range(0, len(rolls)): rolls[i] >= 0 && rolls[i] <= 10)
+  ensures len(rolls) < 12 ==> is_none(result)
+  ensures len(rolls) > 21 ==> is_none(result)
+  example bowling_score(slice([10,10,10,10,10,10,10,10,10,10,10,10,10], 0, 12)) == Some(300)
+  example bowling_score([5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]) == Some(150)
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,3,7]) == Some(20)
+  example bowling_score([10,10,10,10,10,10,10,10,10,10,10]) == None
+  example bowling_score([10,10,10,10,10,10,10,10,10,10,10,10,10]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == Some(0)
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == None
+  example bowling_score([6,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,10,3]) == Some(23)
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,5,6]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,4,1]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,10,10]) == Some(30)
+  example bowling_score([10,3,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == Some(24)
+  example bowling_score([5,5,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == Some(16)
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,11]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1]) == None
+  example bowling_score([10,10,10,10,10,10,10,10,10]) == None
+  example bowling_score([10,10,10,10,10,10,10,10,10,10]) == None
+  example bowling_score([10,5]) == None
+  example bowling_score([-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == None
+  example bowling_score([11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,5]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,0]) == Some(10)
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,10]) == Some(20)
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,10,10,0]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,5,11]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,10,-1]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,5,-1]) == None
+  example bowling_score([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,10]) == Some(20)
+{
+  for k in range(0, len(rolls)) {
+    if rolls[k] < 0 || rolls[k] > 10 {
+      return None
+    }
+  }
+  var i = 0
+  var score = 0
+  var f = 0
+  while f < 9
+    invariant 0 <= f && f <= 9 && 0 <= i && i <= 2 * f && i <= len(rolls) && 0 <= score && score <= 30 * f
+    decreases 9 - f
+  {
+    if i >= len(rolls) {
+      return None
+    }
+    let r1 = rolls[i]
+    if r1 == 10 {
+      if i + 2 >= len(rolls) {
+        return None
+      }
+      let a = rolls[i + 1]
+      let b = rolls[i + 2]
+      score += 10 + a + b
+      i += 1
+    } else {
+      if i + 1 >= len(rolls) {
+        return None
+      }
+      let r2 = rolls[i + 1]
+      if r1 + r2 > 10 {
+        return None
+      }
+      if r1 + r2 == 10 {
+        if i + 2 >= len(rolls) {
+          return None
+        }
+        let c = rolls[i + 2]
+        score += 10 + c
+      } else {
+        score += r1 + r2
+      }
+      i += 2
+    }
+    f += 1
+  }
+  // frame 10
+  let n = len(rolls) - i
+  if i >= len(rolls) || i < 0 {
+    return None
+  }
+  let t1 = rolls[i]
+  if t1 == 10 {
+    if n != 3 {
+      return None
+    }
+    let b1 = rolls[i + 1]
+    let b2 = rolls[i + 2]
+    if b1 != 10 && b1 + b2 > 10 {
+      return None
+    }
+    Some(score + 10 + b1 + b2)
+  } else {
+    if n < 2 {
+      return None
+    }
+    let t2 = rolls[i + 1]
+    if t1 + t2 > 10 {
+      return None
+    }
+    if t1 + t2 == 10 {
+      if n != 3 {
+        return None
+      }
+      let bb = rolls[i + 2]
+      Some(score + 10 + bb)
+    } else {
+      if n != 2 {
+        return None
+      }
+      Some(score + t1 + t2)
+    }
+  }
+}

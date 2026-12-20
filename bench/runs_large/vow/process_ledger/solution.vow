@@ -1,0 +1,278 @@
+struct Ledger {
+  open: Map[Str, Int],
+  closed: Map[Str, Bool],
+}
+
+struct Step {
+  ledger: Ledger,
+  line: Str,
+}
+
+fn all_digits(s: Str) -> Bool
+  example all_digits("0123") == true
+  example all_digits("") == false
+  example all_digits("1a") == false
+  example all_digits("a1") == false
+  example all_digits("-1") == false
+{
+  var ok = s != ""
+  for c in chars(s) {
+    if !contains(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], c) {
+      ok = false
+    }
+  }
+  ok
+}
+
+fn parse_amount(s: Str) -> Option[Int]
+  ensures match result {
+    Some(n) => n >= 1,
+    None => true,
+  }
+  example parse_amount("007") == Some(7)
+  example parse_amount("1") == Some(1)
+  example parse_amount("2") == Some(2)
+  example parse_amount("10") == Some(10)
+  example parse_amount("0") == None
+  example parse_amount("") == None
+  example parse_amount("-5") == None
+  example parse_amount("+5") == None
+  example parse_amount("1x") == None
+{
+  if !all_digits(s) {
+    return None
+  }
+  match parse_int(s) {
+    Some(n) => if n >= 1 { Some(n) } else { None },
+    None => None,
+  }
+}
+
+fn status(l: Ledger, name: Str) -> Int
+  example status(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a") == 1
+  example status(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z") == 2
+  example status(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "q") == 0
+  ensures 0 <= result && result <= 2
+  ensures (result == 2) == has_key(l.closed, name)
+{
+  if has_key(l.closed, name) {
+    2
+  } else if has_key(l.open, name) {
+    1
+  } else {
+    0
+  }
+}
+
+fn bal(l: Ledger, name: Str) -> Int
+  example bal(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a") == 5
+  example bal(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "q") == 0
+{
+  unwrap_or(get(l.open, name), 0)
+}
+
+fn ok_step(l: Ledger) -> Step
+  ensures starts_with(result.line, "ok") && len(result.line) == 2
+{
+  Step { ledger: l, line: "ok" }
+}
+
+fn err_step(l: Ledger, msg: Str) -> Step
+  ensures result.line == msg && result.ledger == l
+{
+  Step { ledger: l, line: msg }
+}
+
+fn with_balance(l: Ledger, name: Str, v: Int) -> Ledger
+{
+  Ledger { open: insert(l.open, name, v), closed: l.closed }
+}
+
+fn do_open(l: Ledger, name: Str, amt: Int) -> Step
+  example do_open(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", 1).line == "error: exists"
+  example do_open(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z", 1).line == "error: exists"
+  example do_open(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "n", 3) == Step { ledger: Ledger { open: insert(insert(insert(empty_map(), "a", 5), "b", 0), "n", 3), closed: insert(empty_map(), "z", true) }, line: "ok" }
+{
+  if status(l, name) != 0 {
+    err_step(l, "error: exists")
+  } else {
+    ok_step(with_balance(l, name, amt))
+  }
+}
+
+fn do_deposit(l: Ledger, name: Str, amt: Int) -> Step
+  example do_deposit(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z", 1).line == "error: closed"
+  example do_deposit(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "q", 1).line == "error: unknown"
+  example bal(do_deposit(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", 4).ledger, "a") == 9
+  example do_deposit(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", 4).line == "ok"
+{
+  let st = status(l, name)
+  if st == 2 {
+    err_step(l, "error: closed")
+  } else if st == 0 {
+    err_step(l, "error: unknown")
+  } else {
+    ok_step(with_balance(l, name, bal(l, name) + amt))
+  }
+}
+
+fn do_withdraw(l: Ledger, name: Str, amt: Int) -> Step
+  example do_withdraw(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z", 1).line == "error: closed"
+  example do_withdraw(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "q", 1).line == "error: unknown"
+  example do_withdraw(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", 6).line == "error: insufficient"
+  example do_withdraw(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", 5).line == "ok"
+  example bal(do_withdraw(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", 2).ledger, "a") == 3
+{
+  let st = status(l, name)
+  if st == 2 {
+    err_step(l, "error: closed")
+  } else if st == 0 {
+    err_step(l, "error: unknown")
+  } else if bal(l, name) < amt {
+    err_step(l, "error: insufficient")
+  } else {
+    ok_step(with_balance(l, name, bal(l, name) - amt))
+  }
+}
+
+fn do_transfer(l: Ledger, a: Str, b: Str, amt: Int) -> Step
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "q", 1).line == "error: unknown"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "q", "a", 1).line == "error: unknown"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "z", 1).line == "error: closed"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z", "a", 1).line == "error: closed"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z", "q", 1).line == "error: unknown"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "a", 1).line == "error: self"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "a", 9).line == "error: self"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "b", 6).line == "error: insufficient"
+  example do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "b", 5).line == "ok"
+  example bal(do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "b", 2).ledger, "a") == 3
+  example bal(do_transfer(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a", "b", 2).ledger, "b") == 2
+{
+  let sa = status(l, a)
+  let sb = status(l, b)
+  if sa == 0 || sb == 0 {
+    err_step(l, "error: unknown")
+  } else if sa == 2 || sb == 2 {
+    err_step(l, "error: closed")
+  } else if a == b {
+    err_step(l, "error: self")
+  } else if bal(l, a) < amt {
+    err_step(l, "error: insufficient")
+  } else {
+    ok_step(with_balance(with_balance(l, a, bal(l, a) - amt), b, bal(l, b) + amt))
+  }
+}
+
+fn do_close(l: Ledger, name: Str) -> Step
+  example do_close(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "z").line == "error: closed"
+  example do_close(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "q").line == "error: unknown"
+  example do_close(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "a").line == "error: nonzero"
+  example do_close(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "b") == Step { ledger: Ledger { open: insert(empty_map(), "a", 5), closed: insert(insert(empty_map(), "z", true), "b", true) }, line: "ok" }
+{
+  let st = status(l, name)
+  if st == 2 {
+    err_step(l, "error: closed")
+  } else if st == 0 {
+    err_step(l, "error: unknown")
+  } else if bal(l, name) != 0 {
+    err_step(l, "error: nonzero")
+  } else {
+    ok_step(Ledger { open: remove(l.open, name), closed: insert(l.closed, name, true) })
+  }
+}
+
+fn with_amount(l: Ledger, cmd: Str, toks: List[Str]) -> Step
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open", ["open", "n", "3"]).line == "ok"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open", ["open", "n", "3", "3"]).line == "error: malformed"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open", ["open", "n", "x"]).line == "error: malformed"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "deposit", ["deposit", "a", "3"]).line == "ok"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "withdraw", ["withdraw", "a", "3"]).line == "ok"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "transfer", ["transfer", "a", "b", "3"]).line == "ok"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "transfer", ["transfer", "a", "3"]).line == "error: malformed"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "foo", ["foo", "a", "3"]).line == "error: malformed"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open", ["open", "n", "1"]).line == "ok"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open", ["open", "n", "2"]).line == "ok"
+  example with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "deposit", ["deposit", "a", "1", "1"]).line == "error: malformed"
+  example bal(with_amount(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open", ["open", "n", "1"]).ledger, "n") == 1
+  requires len(toks) >= 3
+{
+  match parse_amount(toks[len(toks) - 1]) {
+    None => err_step(l, "error: malformed"),
+    Some(amt) => if cmd == "open" && len(toks) == 3 {
+      do_open(l, toks[1], amt)
+    } else if cmd == "deposit" && len(toks) == 3 {
+      do_deposit(l, toks[1], amt)
+    } else if cmd == "withdraw" && len(toks) == 3 {
+      do_withdraw(l, toks[1], amt)
+    } else if cmd == "transfer" && len(toks) == 4 {
+      do_transfer(l, toks[1], toks[2], amt)
+    } else {
+      err_step(l, "error: malformed")
+    },
+  }
+}
+
+fn step(l: Ledger, ev: Str) -> Step
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "close b").line == "ok"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "close").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "deposit a 3").line == "ok"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "deposit a").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "close a b").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "open a b c").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "deposit a 1 1").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "transfer a b 1").line == "ok"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "transfer a b").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "transfer a b c d").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "withdraw a 1").line == "ok"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "withdraw a 9").line == "error: insufficient"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "withdraw a 0").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "close a 5").line == "error: malformed"
+  example step(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }, "Deposit a 5").line == "error: malformed"
+{
+  let toks = split(ev, " ")
+  if len(toks) == 2 && toks[0] == "close" {
+    do_close(l, toks[1])
+  } else if len(toks) >= 3 {
+    with_amount(l, toks[0], toks)
+  } else {
+    err_step(l, "error: malformed")
+  }
+}
+
+fn balance_lines(l: Ledger) -> List[Str]
+  example balance_lines(Ledger { open: insert(insert(empty_map(), "a", 5), "b", 0), closed: insert(empty_map(), "z", true) }) == ["a=5", "b=0"]
+  example balance_lines(Ledger { open: insert(insert(empty_map(), "b", 1), "B", 2), closed: empty_map() }) == ["B=2", "b=1"]
+{
+  var out: List[Str] = []
+  for name in sorted(keys(l.open)) {
+    out = push(out, name ++ "=" ++ to_str(bal(l, name)))
+  }
+  out
+}
+
+/// Run bank events in order; one result line per event, then final balances.
+fn process_ledger(events: List[Str]) -> List[Str]
+  ensures len(result) >= len(events)
+  ensures forall i in range(0, len(events)): starts_with(result[i], "ok") || starts_with(result[i], "error: ")
+  example process_ledger([]) == []
+  example process_ledger(["open alice 100", "withdraw alice 30", "transfer alice bob 5", "open bob 1", "transfer alice bob 20", "close bob"]) == ["ok", "ok", "error: unknown", "ok", "ok", "error: nonzero", "alice=50", "bob=21"]
+  example process_ledger(["open a 007", "open a 1", "close a", "deposit a 1", "open a 5", "close a"]) == ["ok", "error: exists", "error: nonzero", "ok", "error: exists", "error: nonzero", "a=8"]
+  example process_ledger(["open a 5", "withdraw a 5", "close a", "close a", "deposit a 1", "open a 1"]) == ["ok", "ok", "ok", "error: closed", "error: closed", "error: exists"]
+  example process_ledger(["", "open  a 5", "open a 0", "open a +5", "foo a 1", "close", "transfer a a 1", "open a 5 5", "open a 5", "transfer a a 1", "transfer a b 1", "open b 1", "close b b"]) == ["error: malformed", "error: malformed", "error: malformed", "error: malformed", "error: malformed", "error: malformed", "error: unknown", "error: malformed", "ok", "error: self", "error: unknown", "ok", "error: malformed", "a=5", "b=1"]
+{
+  var l = Ledger { open: empty_map(), closed: empty_map() }
+  var out: List[Str] = []
+  var i = 0
+  while i < len(events)
+    invariant 0 <= i && i <= len(events)
+    invariant len(out) == i
+    invariant forall j in range(0, len(out)): starts_with(out[j], "ok") || starts_with(out[j], "error: ")
+    decreases len(events) - i
+  {
+    let s = step(l, events[i])
+    l = s.ledger
+    out = push(out, s.line)
+    i += 1
+  }
+  out ++ balance_lines(l)
+}

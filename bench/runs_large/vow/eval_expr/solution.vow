@@ -1,0 +1,227 @@
+struct P {
+  ok: Bool,
+  val: Int,
+  pos: Int,
+}
+
+fn is_digit(c: Str) -> Bool
+  ensures result ==> is_some(parse_int(c))
+  ensures result ==> len(c) == 1
+  example is_digit("7")
+  example !is_digit("x")
+  example !is_digit(" ")
+{
+  contains(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"], c)
+}
+
+/// Skip spaces from position i.
+fn skip(cs: List[Str], i: Int) -> Int
+  requires 0 <= i && i <= len(cs)
+  ensures i <= result && result <= len(cs)
+  example skip(["a", " ", " ", "b"], 1) == 3
+  example skip([" "], 0) == 1
+{
+  var p = i
+  while p < len(cs) && cs[p] == " "
+    invariant i <= p && p <= len(cs)
+    decreases len(cs) - p
+  {
+    p += 1
+  }
+  p
+}
+
+/// Division truncating toward zero.
+fn tdiv(a: Int, b: Int) -> Int
+  requires b != 0
+  ensures abs(a - result * b) < abs(b)
+  ensures (a - result * b) == 0 || ((a - result * b) < 0) == (a < 0)
+  example tdiv(-7, 2) == -3
+  example tdiv(-1, 2) == 0
+  example tdiv(1, -2) == 0
+  example tdiv(0, -2) == 0
+  example tdiv(-6, 3) == -2
+  example tdiv(6, -3) == -2
+  example tdiv(7, -2) == -3
+  example tdiv(7, 2) == 3
+  example tdiv(-7, -2) == 3
+  example tdiv(0, 5) == 0
+{
+  let q = abs(a) / abs(b)
+  if (a < 0) != (b < 0) {
+    -q
+  } else {
+    q
+  }
+}
+
+/// Read a run of digits starting at i, accumulating into acc.
+fn digits(cs: List[Str], i: Int, acc: Int) -> P
+  requires 0 <= i && i <= len(cs)
+  requires acc >= 0
+  ensures result.ok && result.val >= acc
+  ensures result.pos >= i && result.pos <= len(cs)
+  example digits(["1", "2", "x"], 0, 0) == P { ok: true, val: 12, pos: 2 }
+  example digits(["1", "2", "x"], 0, 5) == P { ok: true, val: 512, pos: 2 }
+  example digits(["x", "9"], 0, 0) == P { ok: true, val: 0, pos: 0 }
+  example digits(["x", "9", "0"], 1, 0) == P { ok: true, val: 90, pos: 3 }
+  example digits(["0", "7"], 0, 0) == P { ok: true, val: 7, pos: 2 }
+{
+  var p = i
+  var v = acc
+  while p < len(cs) && is_digit(cs[p])
+    invariant i <= p && p <= len(cs)
+    decreases len(cs) - p
+  {
+    v = v * 10 + unwrap_or(parse_int(cs[p]), 0)
+    p += 1
+  }
+  P { ok: true, val: v, pos: p }
+}
+
+/// lvl 0 = expr, 1 = term, 2 = factor.
+fn parse(cs: List[Str], i: Int, lvl: Int, fuel: Int) -> P
+  requires 0 <= i && i <= len(cs)
+  requires 0 <= lvl && lvl <= 2
+  requires fuel >= 0
+  ensures result.pos >= i && result.pos <= len(cs)
+  ensures result.ok ==> result.pos > i
+  ensures !result.ok ==> result.pos == i && result.val == 0
+  example parse(["1", "+", "2"], 0, 0, 20) == P { ok: true, val: 3, pos: 3 }
+  example parse(["1", "+", "2"], 0, 1, 20) == P { ok: true, val: 1, pos: 1 }
+  example parse(["1", "+", "2"], 0, 2, 20) == P { ok: true, val: 1, pos: 1 }
+  example parse(["2", "*", "3", "+", "1"], 0, 1, 20) == P { ok: true, val: 6, pos: 3 }
+  example parse(["2", "*", "3", "+", "1"], 0, 0, 20) == P { ok: true, val: 7, pos: 5 }
+  example parse(["2", "*", "3", "+", "1"], 0, 0, 20) == P { ok: true, val: 7, pos: 5 }
+  example parse(["-", "4"], 0, 2, 20) == P { ok: true, val: -4, pos: 2 }
+  example parse(["4"], 0, 0, 0) == P { ok: false, val: 0, pos: 0 }
+  example parse(["(", "4", ")"], 0, 2, 20) == P { ok: true, val: 4, pos: 3 }
+  example parse(["(", "4"], 0, 2, 20) == P { ok: false, val: 0, pos: 0 }
+  example parse(["x"], 0, 2, 20) == P { ok: false, val: 0, pos: 0 }
+  example parse(["6", "/", "0"], 0, 1, 20) == P { ok: false, val: 0, pos: 0 }
+  decreases fuel
+{
+  let fail = P { ok: false, val: 0, pos: i }
+  if fuel == 0 {
+    return fail
+  }
+  if lvl == 2 {
+    if i >= len(cs) {
+      return fail
+    }
+    let c = cs[i]
+    if c == "-" {
+      let r = parse(cs, skip(cs, i + 1), 2, fuel - 1)
+      if !r.ok {
+        return fail
+      }
+      return P { ok: true, val: -r.val, pos: r.pos }
+    }
+    if c == "(" {
+      let r = parse(cs, skip(cs, i + 1), 0, fuel - 1)
+      if !r.ok {
+        return fail
+      }
+      let q = skip(cs, r.pos)
+      if q < len(cs) && cs[q] == ")" {
+        return P { ok: true, val: r.val, pos: q + 1 }
+      }
+      return fail
+    }
+    if is_digit(c) {
+      return digits(cs, i, 0)
+    }
+    return fail
+  }
+  let first = parse(cs, i, lvl + 1, fuel - 1)
+  if !first.ok {
+    return fail
+  }
+  var acc = first.val
+  var pos = skip(cs, first.pos)
+  var good = true
+  while good && pos < len(cs) && (if lvl == 0 { cs[pos] == "+" || cs[pos] == "-" } else { cs[pos] == "*" || cs[pos] == "/" })
+    invariant i <= pos && pos <= len(cs)
+    decreases len(cs) - pos + (if good { 1 } else { 0 })
+  {
+    let op = cs[pos]
+    let r = parse(cs, skip(cs, pos + 1), lvl + 1, fuel - 1)
+    if !r.ok {
+      good = false
+    } else if op == "/" && r.val == 0 {
+      good = false
+    } else {
+      if op == "+" {
+        acc = acc + r.val
+      } else if op == "-" {
+        acc = acc - r.val
+      } else if op == "*" {
+        acc = acc * r.val
+      } else {
+        acc = tdiv(acc, r.val)
+      }
+      pos = skip(cs, r.pos)
+    }
+  }
+  if good {
+    P { ok: true, val: acc, pos: pos }
+  } else {
+    fail
+  }
+}
+
+fn eval_expr(s: Str) -> Option[Int]
+  ensures is_some(result) ==> len(trim(s)) > 0
+  ensures is_some(parse_int(s)) && is_some(result) ==> result == parse_int(s)
+  example eval_expr("((((((1))))))") == Some(1)
+  example eval_expr("-----1") == Some(-1)
+  example eval_expr("1+1+1+1+1+1+1+1+1+1") == Some(10)
+  example eval_expr("(((((((((((((((2)))))))))))))))") == Some(2)
+  example eval_expr("-(-(-(-(-(3))))))") == None
+  example eval_expr("-(-(-(-(-(3)))))") == Some(-3)
+  example eval_expr("123456789012345678901234567890*10") == Some(1234567890123456789012345678900)
+  example eval_expr("2 * ( 3 + 4 )") == Some(14)
+  example eval_expr("1 +  - 2") == Some(-1)
+  example eval_expr("1+2)") == None
+  example eval_expr("1 / 2 * 4") == Some(0)
+  example eval_expr("(-7)/2") == Some(-3)
+  example eval_expr("-7/-2") == Some(3)
+  example eval_expr("2*3/4") == Some(1)
+  example eval_expr("9-3-3") == Some(3)
+  example eval_expr("5*-3") == Some(-15)
+  example eval_expr("1+2+(3)") == Some(6)
+  example eval_expr("3-(2-1)") == Some(2)
+  example eval_expr("1x") == None
+  example eval_expr("1\t+2") == None
+  example eval_expr("1+2*3") == Some(7)
+  example eval_expr("(1+2)*3") == Some(9)
+  example eval_expr("-7/2") == Some(-3)
+  example eval_expr("10/3*3") == Some(9)
+  example eval_expr("--3") == Some(3)
+  example eval_expr("2*(3") == None
+  example eval_expr("1/0") == None
+  example eval_expr("1 2") == None
+  example eval_expr("") == None
+  example eval_expr("   ") == None
+  example eval_expr(" 12 ") == Some(12)
+  example eval_expr("7/-2") == Some(-3)
+  example eval_expr("1+") == None
+  example eval_expr("+1") == None
+  example eval_expr("1-2-3") == Some(-4)
+  example eval_expr("8/2/2") == Some(2)
+  example eval_expr("2*(3+4)-5") == Some(9)
+  example eval_expr("1/(2-2)") == None
+  example eval_expr("a") == None
+  example eval_expr("()") == None
+  example eval_expr("1)") == None
+  example eval_expr("- 3") == Some(-3)
+  example eval_expr("0/5") == Some(0)
+{
+  let cs = chars(s)
+  let r = parse(cs, skip(cs, 0), 0, 3 * len(cs) + 4)
+  if r.ok && skip(cs, r.pos) == len(cs) {
+    Some(r.val)
+  } else {
+    None
+  }
+}

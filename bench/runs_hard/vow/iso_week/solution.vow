@@ -1,0 +1,125 @@
+fn is_leap(y: Int) -> Bool
+  example is_leap(2000)
+  example !is_leap(1900)
+  example is_leap(2024)
+  example !is_leap(2023)
+  ensures result == ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)
+{
+  (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: Int, m: Int) -> Int
+  requires 1 <= m && m <= 12
+  ensures 28 <= result && result <= 31
+  ensures (m == 4 || m == 6 || m == 9 || m == 11) ==> result == 30
+  ensures (m == 1 || m == 3 || m == 5 || m == 7 || m == 8 || m == 10 || m == 12) ==> result == 31
+  ensures m == 2 ==> result == (if is_leap(y) { 29 } else { 28 })
+  example days_in_month(2024, 2) == 29
+  example days_in_month(2023, 2) == 28
+  example days_in_month(2023, 4) == 30
+  example days_in_month(2023, 12) == 31
+{
+  if m == 2 {
+    if is_leap(y) { 29 } else { 28 }
+  } else if m == 4 || m == 6 || m == 9 || m == 11 {
+    30
+  } else {
+    31
+  }
+}
+
+/// Days from Jan 1 of year 1 to Jan 1 of year y (y >= 1); Jan 1, year 1 is a Monday.
+fn days_before_year(y: Int) -> Int
+  requires y >= 1
+  ensures result == 365 * (y - 1) + (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400
+  example days_before_year(1) == 0
+  example days_before_year(2) == 365
+  example days_before_year(5) == 1461
+{
+  365 * (y - 1) + (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400
+}
+
+/// Monday = 1 .. Sunday = 7, weekday of January 1 of year y.
+fn jan1_weekday(y: Int) -> Int
+  requires y >= 1
+  ensures 1 <= result && result <= 7
+  example jan1_weekday(2021) == 5
+  example jan1_weekday(2026) == 4
+  example jan1_weekday(2024) == 1
+{
+  days_before_year(y) % 7 + 1
+}
+
+fn weeks_in_year(y: Int) -> Int
+  requires y >= 1
+  ensures result == 52 || result == 53
+  ensures (jan1_weekday(y) == 4 || (is_leap(y) && jan1_weekday(y) == 3)) ==> result == 53
+  ensures !(jan1_weekday(y) == 4 || (is_leap(y) && jan1_weekday(y) == 3)) ==> result == 52
+  example weeks_in_year(2020) == 53
+  example weeks_in_year(2015) == 53
+  example weeks_in_year(2021) == 52
+  example weeks_in_year(2026) == 53
+  example weeks_in_year(2009) == 53
+  example weeks_in_year(2008) == 52
+{
+  let w = jan1_weekday(y)
+  if w == 4 || (is_leap(y) && w == 3) { 53 } else { 52 }
+}
+
+fn ordinal(y: Int, m: Int, d: Int) -> Int
+  requires 1 <= m && m <= 12
+  requires 1 <= d && d <= days_in_month(y, m)
+  ensures 1 <= result && result <= 366
+  example ordinal(2021, 1, 1) == 1
+  example ordinal(2021, 3, 1) == 60
+  example ordinal(2024, 3, 1) == 61
+  example ordinal(2024, 12, 31) == 366
+{
+  var total = d
+  var i = 1
+  while i < m
+    invariant 1 <= i && i <= m && total >= d && total <= d + 31 * (i - 1)
+    decreases m - i
+  {
+    total += days_in_month(y, i)
+    i += 1
+  }
+  total
+}
+
+/// ISO 8601 [iso_year, iso_week] of a Gregorian date.
+fn iso_week(year: Int, month: Int, day: Int) -> List[Int]
+  requires 1990 <= year && year <= 2030
+  requires 1 <= month && month <= 12
+  requires 1 <= day && day <= days_in_month(year, month)
+  ensures len(result) == 2
+  ensures 1 <= result[1] && result[1] <= weeks_in_year(result[0])
+  ensures year - 1 <= result[0] && result[0] <= year + 1
+  ensures month >= 2 && month <= 11 ==> result[0] == year
+  ensures month == 1 && day >= 4 ==> result[0] == year
+  ensures month == 12 && day <= 28 ==> result[0] == year
+  ensures month == 1 && day <= 3 ==> (result[0] == year || result[0] == year - 1)
+  ensures month == 12 && day >= 29 ==> (result[0] == year || result[0] == year + 1)
+  ensures month == 1 && day == 4 ==> result[1] == 1
+  example iso_week(2021, 1, 3) == [2020, 53]
+  example iso_week(2008, 12, 29) == [2009, 1]
+  example iso_week(2026, 1, 1) == [2026, 1]
+  example iso_week(2020, 12, 31) == [2020, 53]
+  example iso_week(2016, 1, 1) == [2015, 53]
+  example iso_week(2024, 12, 30) == [2025, 1]
+  example iso_week(2024, 7, 4) == [2024, 27]
+  example iso_week(2018, 12, 31) == [2019, 1]
+  example iso_week(2027, 1, 3) == [2026, 53]
+  example iso_week(2012, 1, 1) == [2011, 52]
+{
+  let doy = ordinal(year, month, day)
+  let wd = (days_before_year(year) + doy - 1) % 7 + 1
+  let w = (doy - wd + 10) / 7
+  if w < 1 {
+    [year - 1, weeks_in_year(year - 1)]
+  } else if w > weeks_in_year(year) {
+    [year + 1, 1]
+  } else {
+    [year, w]
+  }
+}

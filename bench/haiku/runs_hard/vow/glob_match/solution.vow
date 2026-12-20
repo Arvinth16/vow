@@ -1,0 +1,236 @@
+/// One compiled glob token: a literal character, `?`, `*`, or a `[...]` class.
+enum Tok {
+  Star,
+  AnyOne,
+  Lit(c: Str),
+  Cls(neg: Bool, body: List[Str]),
+}
+
+/// Index of the first `]` at or after k, if any.
+fn find_close(pc: List[Str], k: Int) -> Option[Int]
+  requires 0 <= k && k <= len(pc)
+  ensures match result {
+    Some(m) => k <= m && m < len(pc) && pc[m] == "]",
+    None => !contains(slice(pc, k, len(pc)), "]"),
+  }
+  example find_close(["a", "]"], 0) == Some(1)
+  example find_close(["a", "b"], 0) == None
+  example find_close(["]"], 1) == None
+{
+  var j = k
+  while j < len(pc)
+    invariant k <= j && j <= len(pc)
+    invariant !contains(slice(pc, k, j), "]")
+    decreases len(pc) - j
+  {
+    if pc[j] == "]" {
+      return Some(j)
+    }
+    j += 1
+  }
+  None
+}
+
+/// Does the class body (the characters between `[` / `[!` and `]`) contain c?
+/// A character followed by `-` and another character is a range by code point.
+fn cls_has(body: List[Str], c: Str) -> Bool
+  ensures len(body) == 0 ==> !result
+  example cls_has(["a", "-", "c", "-", "z"], "d") == false
+  example cls_has(["a", "-"], "-") == true
+  example cls_has(["a", "-"], "b") == false
+  example cls_has(["a", "-", "z"], "m") == true
+  example cls_has(["-", "a"], "-") == true
+  example cls_has(["a", "-", "c"], "a") == true
+  example cls_has(["a", "-", "c"], "c") == true
+  example cls_has(["a", "-", "c"], "d") == false
+  example cls_has(["a", "-", "c", "x"], "x") == true
+  example cls_has(["a", "-", "c", "x"], "d") == false
+{
+  var i = 0
+  while i < len(body)
+    invariant 0 <= i && i <= len(body)
+    decreases len(body) - i
+  {
+    if i + 2 < len(body) && body[i + 1] == "-" {
+      if body[i] <= c && c <= body[i + 2] {
+        return true
+      }
+      i += 3
+    } else {
+      if body[i] == c {
+        return true
+      }
+      i += 1
+    }
+  }
+  false
+}
+
+/// Does a single token match exactly one character c? Stars never do.
+fn tok_one(t: Tok, c: Str) -> Bool
+  ensures t == Tok.Star ==> !result
+  example tok_one(Tok.AnyOne, "x") == true
+  example tok_one(Tok.Lit("a"), "a") == true
+  example tok_one(Tok.Lit("a"), "b") == false
+  example tok_one(Tok.Cls(true, ["a", "b"]), "a") == false
+  example tok_one(Tok.Cls(false, ["a", "b"]), "b") == true
+  example tok_one(Tok.Star, "x") == false
+{
+  match t {
+    Tok.Star => false,
+    Tok.AnyOne => true,
+    Tok.Lit(x) => x == c,
+    Tok.Cls(neg, body) => if neg { !cls_has(body, c) } else { cls_has(body, c) },
+  }
+}
+
+/// Compile pattern characters into tokens. An unclosed or empty `[` is an ordinary character.
+fn tokenize(pc: List[Str]) -> List[Tok]
+  ensures len(result) <= len(pc)
+  example tokenize(["a", "*", "?"]) == [Tok.Lit("a"), Tok.Star, Tok.AnyOne]
+  example tokenize(["[", "!", "a", "]"]) == [Tok.Cls(true, ["a"])]
+  example tokenize(["[", "]"]) == [Tok.Lit("["), Tok.Lit("]")]
+  example tokenize(["["]) == [Tok.Lit("[")]
+  example tokenize(["[", "!", "]"]) == [Tok.Lit("["), Tok.Lit("!"), Tok.Lit("]")]
+{
+  var out: List[Tok] = []
+  var i = 0
+  while i < len(pc)
+    invariant 0 <= i && i <= len(pc)
+    decreases len(pc) - i
+  {
+    let c = pc[i]
+    if c == "*" {
+      out = push(out, Tok.Star)
+      i += 1
+    } else if c == "?" {
+      out = push(out, Tok.AnyOne)
+      i += 1
+    } else if c == "[" {
+      let neg = i + 1 < len(pc) && pc[i + 1] == "!"
+      let k = if neg { i + 2 } else { i + 1 }
+      match find_close(pc, k) {
+        Some(m) => {
+          if m > k {
+            out = push(out, Tok.Cls(neg, slice(pc, k, m)))
+            i = m + 1
+          } else {
+            out = push(out, Tok.Lit("["))
+            i += 1
+          }
+        },
+        None => {
+          out = push(out, Tok.Lit("["))
+          i += 1
+        },
+      }
+    } else {
+      out = push(out, Tok.Lit(c))
+      i += 1
+    }
+  }
+  out
+}
+
+/// Specification: does tokens[ti..] match s[si..] exactly? Written directly from the rules.
+fn ref_match(ts: List[Tok], ti: Int, s: List[Str], si: Int) -> Bool
+  requires 0 <= ti && ti <= len(ts) && 0 <= si && si <= len(s)
+  decreases (len(ts) - ti) + (len(s) - si)
+  ensures ti == len(ts) && si == len(s) ==> result
+  example ref_match([], 0, [], 0) == true
+  example ref_match([], 0, ["a"], 0) == false
+  example ref_match([Tok.Lit("a")], 0, [], 0) == false
+  example ref_match([Tok.Lit("a")], 0, ["a"], 0) == true
+  example ref_match([Tok.Lit("a")], 0, ["a", "b"], 0) == false
+  example ref_match([Tok.Lit("a"), Tok.AnyOne], 0, ["a"], 0) == false
+  example ref_match([Tok.Star], 0, ["a", "b"], 0) == true
+  example ref_match([Tok.Star, Tok.Lit("b")], 0, ["a", "b"], 0) == true
+  example ref_match([Tok.Star, Tok.Lit("b")], 0, ["a", "c"], 0) == false
+{
+  if ti == len(ts) {
+    return si == len(s)
+  }
+  match ts[ti] {
+    Tok.Star => ref_match(ts, ti + 1, s, si) || (si < len(s) && ref_match(ts, ti, s, si + 1)),
+    _ => si < len(s) && tok_one(ts[ti], s[si]) && ref_match(ts, ti + 1, s, si + 1),
+  }
+}
+
+/// One DP step. reach[j] says: the tokens so far match the first j characters.
+/// A star lets reach[j] become true if any earlier position was reachable.
+fn step(reach: List[Bool], t: Tok, s: List[Str]) -> List[Bool]
+  requires len(reach) == len(s) + 1
+  ensures len(result) == len(s) + 1
+  example step([true, false], Tok.Star, ["a"]) == [true, true]
+  example step([true, false], Tok.Lit("a"), ["a"]) == [false, true]
+  example step([false, true], Tok.Lit("a"), ["a"]) == [false, false]
+  example step([true, false], Tok.AnyOne, ["a"]) == [false, true]
+{
+  var out: List[Bool] = []
+  var seen = false
+  var j = 0
+  while j < len(s) + 1
+    invariant 0 <= j && j <= len(s) + 1
+    invariant len(out) == j
+    decreases len(s) + 1 - j
+  {
+    if is_star(t) {
+      seen = seen || reach[j]
+      out = push(out, seen)
+    } else if j == 0 {
+      out = push(out, false)
+    } else {
+      out = push(out, reach[j - 1] && tok_one(t, s[j - 1]))
+    }
+    j += 1
+  }
+  out
+}
+
+/// Is this token the `*` wildcard?
+fn is_star(t: Tok) -> Bool
+  ensures result == (t == Tok.Star)
+  example is_star(Tok.Star) == true
+  example is_star(Tok.AnyOne) == false
+{
+  match t {
+    Tok.Star => true,
+    _ => false,
+  }
+}
+
+/// Whole-string match of a token list, by a fixed-size DP over positions (no backtracking blowup).
+fn match_toks(ts: List[Tok], s: List[Str]) -> Bool
+  ensures result == ref_match(ts, 0, s, 0)
+{
+  var reach: List[Bool] = []
+  for j in range(0, len(s) + 1)
+    invariant len(reach) == j
+  {
+    reach = push(reach, j == 0)
+  }
+  for i in range(0, len(ts))
+    invariant len(reach) == len(s) + 1
+  {
+    reach = step(reach, ts[i], s)
+  }
+  reach[len(s)]
+}
+
+/// Return True if the whole string s matches the glob pattern.
+/// `*` any run, `?` one character, `[...]` a class (with `!` for negation), otherwise a literal.
+fn glob_match(pattern: Str, s: Str) -> Bool
+  ensures result == ref_match(tokenize(chars(pattern)), 0, chars(s), 0)
+  example glob_match("a*b", "axxb") == true
+  example glob_match("[!ab]", "a") == false
+  example glob_match("[a-]", "-") == true
+  example glob_match("[", "[") == true
+  example glob_match("[]", "[]") == true
+  example glob_match("", "") == true
+  example glob_match("*", "") == true
+  example glob_match("?", "") == false
+  example glob_match("[!]", "[!]") == true
+  example glob_match("a?c", "abc") == true
+{
+  match_toks(tokenize(chars(pattern)), chars(s))
+}

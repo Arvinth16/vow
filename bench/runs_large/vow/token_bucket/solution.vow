@@ -1,0 +1,53 @@
+/// Token-bucket rate limiter; tokens are tracked scaled by 1000 so fractions stay exact.
+fn token_bucket(capacity: Int, refill_per_sec: Int, times: List[Int], costs: List[Int]) -> List[Bool]
+  requires capacity >= 1
+  requires refill_per_sec >= 0
+  requires len(times) == len(costs)
+  requires forall i in range(0, len(times)): costs[i] >= 0
+  requires forall i in range(0, len(times)): (i + 1 < len(times)) ==> times[i] <= times[i + 1]
+  ensures len(result) == len(times)
+  ensures forall i in range(0, len(times)): (costs[i] == 0) ==> result[i]
+  ensures forall i in range(0, len(times)): (costs[i] > capacity) ==> !result[i]
+  ensures len(times) > 0 ==> result[0] == (costs[0] <= capacity)
+  example token_bucket(2, 1, [0], [2]) == [true]
+  example token_bucket(3, 1, [5000, 8000], [3, 3]) == [true, true]
+  example token_bucket(2, 1, [0, 0, 0, 1000], [1, 1, 1, 1]) == [true, true, false, true]
+  example token_bucket(3, 2, [0, 500, 750], [3, 1, 1]) == [true, true, false]
+  example token_bucket(1, 0, [], []) == []
+  example token_bucket(5, 0, [0, 10], [6, 5]) == [false, true]
+  example token_bucket(5, 1, [0, 0, 4999, 5000], [5, 1, 5, 1]) == [true, false, false, true]
+{
+  var tokens = capacity * 1000
+  var prev = 0
+  if len(times) > 0 {
+    prev = times[0]
+  }
+  var out: List[Bool] = []
+  var i = 0
+  while i < len(times)
+    invariant 0 <= i && i <= len(times)
+    invariant len(out) == i
+    invariant tokens >= 0 && tokens <= capacity * 1000
+    invariant forall j in range(0, i): (costs[j] == 0) ==> out[j]
+    invariant forall j in range(0, i): (costs[j] > capacity) ==> !out[j]
+    invariant i > 0 ==> prev == times[i - 1]
+    invariant i == 0 ==> (len(times) > 0 ==> prev == times[0])
+    invariant i > 0 ==> (len(out) > 0 && out[0] == (costs[0] <= capacity))
+    decreases len(times) - i
+  {
+    let t = times[i]
+    let c = costs[i]
+    let added = (t - prev) * refill_per_sec
+    let avail = min(capacity * 1000, tokens + added)
+    if avail >= c * 1000 {
+      tokens = avail - c * 1000
+      out = push(out, true)
+    } else {
+      tokens = avail
+      out = push(out, false)
+    }
+    prev = t
+    i += 1
+  }
+  out
+}

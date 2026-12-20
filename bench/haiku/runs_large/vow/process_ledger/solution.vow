@@ -1,0 +1,268 @@
+// Bank ledger: run events in order, one result line per event, then final balances.
+// State is three parallel lists: names[i], bals[i], closed[i] describe account i.
+// Names are never reused, so each name appears at most once.
+
+struct Step {
+  line: Str,
+  names: List[Str],
+  bals: List[Int],
+  closed: List[Bool],
+}
+
+/// Parse an AMOUNT: one or more ASCII digits with value at least 1.
+fn parse_amount(s: Str) -> Option[Int]
+  ensures match result {
+    Some(n) => n >= 1 && parse_int(s) == Some(n),
+    None => true,
+  }
+  example parse_amount("007") == Some(7)
+  example parse_amount("5") == Some(5)
+  example parse_amount("9") == Some(9)
+  example parse_amount("10") == Some(10)
+  example parse_amount("0") == None
+  example parse_amount("00") == None
+  example parse_amount("") == None
+  example parse_amount("-5") == None
+  example parse_amount("1a") == None
+  example parse_amount("1 ") == None
+  example parse_amount("x") == None
+  example parse_amount("12x") == None
+{
+  var ok = len(s) > 0
+  for c in chars(s) {
+    if !(c >= "0" && c <= "9") {
+      ok = false
+    }
+  }
+  if !ok {
+    return None
+  }
+  match parse_int(s) {
+    Some(n) => if n >= 1 { Some(n) } else { None },
+    None => None,
+  }
+}
+
+/// Index of the account named `name`, or -1 if none.
+fn find(names: List[Str], name: Str) -> Int
+  ensures result == -1 || (0 <= result && result < len(names))
+{
+  var i = 0
+  var found = -1
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && found < i && found >= -1
+    decreases len(names) - i
+  {
+    if found == -1 && names[i] == name {
+      found = i
+    }
+    i += 1
+  }
+  found
+}
+
+fn malformed(names: List[Str], bals: List[Int], closed: List[Bool]) -> Step
+  requires len(bals) == len(names) && len(closed) == len(names)
+  ensures result.names == names && result.bals == bals && result.closed == closed
+{
+  Step { line: "error: malformed", names: names, bals: bals, closed: closed }
+}
+
+fn do_open(names: List[Str], bals: List[Int], closed: List[Bool], name: Str, amt: Int) -> Step
+  requires len(bals) == len(names) && len(closed) == len(names) && amt >= 1
+  ensures len(result.bals) == len(result.names) && len(result.closed) == len(result.names)
+{
+  if find(names, name) != -1 {
+    return Step { line: "error: exists", names: names, bals: bals, closed: closed }
+  }
+  Step {
+    line: "ok",
+    names: push(names, name),
+    bals: push(bals, amt),
+    closed: push(closed, false),
+  }
+}
+
+fn do_change(names: List[Str], bals: List[Int], closed: List[Bool], name: Str, amt: Int, is_deposit: Bool) -> Step
+  requires len(bals) == len(names) && len(closed) == len(names) && amt >= 1
+  ensures len(result.bals) == len(result.names) && len(result.closed) == len(result.names)
+  example do_change(["a"], [10], [false], "a", 10, false).line == "ok"
+  example do_change(["a"], [10], [false], "a", 10, false).bals == [0]
+  example do_change(["a"], [10], [false], "a", 11, false).line == "error: insufficient"
+  example do_change(["a"], [10], [false], "a", 3, false).bals == [7]
+  example do_change(["a"], [10], [false], "a", 3, true).bals == [13]
+  example do_change(["a"], [10], [true], "a", 3, true).line == "error: closed"
+  example do_change(["a"], [10], [false], "b", 3, true).line == "error: unknown"
+{
+  let i = find(names, name)
+  if i == -1 {
+    return Step { line: "error: unknown", names: names, bals: bals, closed: closed }
+  }
+  if closed[i] {
+    return Step { line: "error: closed", names: names, bals: bals, closed: closed }
+  }
+  if !is_deposit && bals[i] < amt {
+    return Step { line: "error: insufficient", names: names, bals: bals, closed: closed }
+  }
+  let nb = if is_deposit { bals[i] + amt } else { bals[i] - amt }
+  Step { line: "ok", names: names, bals: set(bals, i, nb), closed: closed }
+}
+
+fn do_transfer(names: List[Str], bals: List[Int], closed: List[Bool], from: Str, to: Str, amt: Int) -> Step
+  requires len(bals) == len(names) && len(closed) == len(names) && amt >= 1
+  ensures len(result.bals) == len(result.names) && len(result.closed) == len(result.names)
+  example do_transfer(["a", "b"], [10, 0], [false, false], "a", "b", 4).bals == [6, 4]
+  example do_transfer(["a", "b"], [4, 0], [false, false], "a", "b", 4).line == "ok"
+  example do_transfer(["a", "b"], [3, 0], [false, false], "a", "b", 4).line == "error: insufficient"
+  example do_transfer(["a", "b"], [10, 0], [false, true], "a", "b", 4).line == "error: closed"
+  example do_transfer(["a", "b"], [10, 0], [true, false], "a", "b", 4).line == "error: closed"
+  example do_transfer(["a", "b"], [10, 0], [false, false], "a", "a", 4).line == "error: self"
+  example do_transfer(["a", "b"], [10, 0], [false, false], "a", "c", 4).line == "error: unknown"
+{
+  let fi = find(names, from)
+  let ti = find(names, to)
+  if fi == -1 || ti == -1 {
+    return Step { line: "error: unknown", names: names, bals: bals, closed: closed }
+  }
+  if closed[fi] || closed[ti] {
+    return Step { line: "error: closed", names: names, bals: bals, closed: closed }
+  }
+  if from == to {
+    return Step { line: "error: self", names: names, bals: bals, closed: closed }
+  }
+  if bals[fi] < amt {
+    return Step { line: "error: insufficient", names: names, bals: bals, closed: closed }
+  }
+  let moved = set(bals, fi, bals[fi] - amt)
+  Step {
+    line: "ok",
+    names: names,
+    bals: set(moved, ti, bals[ti] + amt),
+    closed: closed,
+  }
+}
+
+fn do_close(names: List[Str], bals: List[Int], closed: List[Bool], name: Str) -> Step
+  requires len(bals) == len(names) && len(closed) == len(names)
+  ensures len(result.bals) == len(result.names) && len(result.closed) == len(result.names)
+  example do_close(["a"], [0], [false], "a").line == "ok"
+  example do_close(["a"], [0], [false], "a").closed == [true]
+  example do_close(["a"], [1], [false], "a").line == "error: nonzero"
+  example do_close(["a"], [0], [true], "a").line == "error: closed"
+  example do_close(["a"], [0], [false], "b").line == "error: unknown"
+{
+  let i = find(names, name)
+  if i == -1 {
+    return Step { line: "error: unknown", names: names, bals: bals, closed: closed }
+  }
+  if closed[i] {
+    return Step { line: "error: closed", names: names, bals: bals, closed: closed }
+  }
+  if bals[i] != 0 {
+    return Step { line: "error: nonzero", names: names, bals: bals, closed: closed }
+  }
+  Step { line: "ok", names: names, bals: bals, closed: set(closed, i, true) }
+}
+
+/// Apply one event. Malformed input (bad command, arity or AMOUNT) changes nothing.
+fn run_event(names: List[Str], bals: List[Int], closed: List[Bool], event: Str) -> Step
+  requires len(bals) == len(names) && len(closed) == len(names)
+  ensures len(result.bals) == len(result.names) && len(result.closed) == len(result.names)
+  example run_event(["a"], [1], [false], "bogus 1").names == ["a"]
+  example run_event(["a"], [1], [false], "deposit a 2").bals == [3]
+  example run_event(["a"], [5], [false], "withdraw a 2").bals == [3]
+  example run_event(["a"], [5], [false], "withdraw a 0").line == "error: malformed"
+  example run_event(["a"], [5], [false], "deposit a").line == "error: malformed"
+  example run_event(["a"], [5], [false], "close a extra").line == "error: malformed"
+  example run_event(["a"], [5], [false], "transfer a b 1 2").line == "error: malformed"
+  example run_event(["a"], [5], [false], "transfer a a x").names == ["a"]
+  example run_event(["a"], [5], [false], "transfer a a 0").bals == [5]
+{
+  let tok = split(event, " ")
+  let n = len(tok)
+  if n == 0 {
+    return malformed(names, bals, closed)
+  }
+  let cmd = tok[0]
+  if cmd == "close" {
+    if n != 2 {
+      return malformed(names, bals, closed)
+    }
+    return do_close(names, bals, closed, tok[1])
+  }
+  if cmd == "transfer" {
+    if n != 4 {
+      return malformed(names, bals, closed)
+    }
+    match parse_amount(tok[3]) {
+      Some(amt) => { return do_transfer(names, bals, closed, tok[1], tok[2], amt) },
+      None => { return malformed(names, bals, closed) },
+    }
+  }
+  if cmd == "open" || cmd == "deposit" || cmd == "withdraw" {
+    if n != 3 {
+      return malformed(names, bals, closed)
+    }
+    match parse_amount(tok[2]) {
+      Some(amt) => {
+        if cmd == "open" {
+          return do_open(names, bals, closed, tok[1], amt)
+        }
+        return do_change(names, bals, closed, tok[1], amt, cmd == "deposit")
+      },
+      None => { return malformed(names, bals, closed) },
+    }
+  }
+  malformed(names, bals, closed)
+}
+
+fn process_ledger(events: List[Str]) -> List[Str]
+  ensures len(result) >= len(events)
+  example process_ledger(["open alice 100", "withdraw alice 30", "transfer alice bob 5", "open bob 1", "transfer alice bob 20", "close bob"]) == ["ok", "ok", "error: unknown", "ok", "ok", "error: nonzero", "alice=50", "bob=21"]
+  example process_ledger([]) == []
+  example process_ledger(["open b 1", "open a 2"]) == ["ok", "ok", "a=2", "b=1"]
+  example process_ledger(["open a 1", "withdraw a 1", "close a", "open b 2"]) == ["ok", "ok", "ok", "ok", "b=2"]
+  example process_ledger(["open a 1", "open a 2", "close a", "open a 3"]) == ["ok", "error: exists", "error: nonzero", "error: exists", "a=1"]
+{
+  var names: List[Str] = []
+  var bals: List[Int] = []
+  var closed: List[Bool] = []
+  var out: List[Str] = []
+  var k = 0
+  while k < len(events)
+    invariant 0 <= k && k <= len(events) && len(out) == k && len(bals) == len(names) && len(closed) == len(names)
+    decreases len(events) - k
+  {
+    let s = run_event(names, bals, closed, events[k])
+    names = s.names
+    bals = s.bals
+    closed = s.closed
+    out = push(out, s.line)
+    k += 1
+  }
+  // Open accounts, sorted by name.
+  var open_names: List[Str] = []
+  var j = 0
+  while j < len(names)
+    invariant 0 <= j && j <= len(names) && len(closed) == len(names) && len(bals) == len(names)
+    decreases len(names) - j
+  {
+    if !closed[j] {
+      open_names = push(open_names, names[j])
+    }
+    j += 1
+  }
+  let sorted_open = sorted(open_names)
+  var m = 0
+  while m < len(sorted_open)
+    invariant 0 <= m && m <= len(sorted_open) && len(out) >= len(events)
+    decreases len(sorted_open) - m
+  {
+    let i = find(names, sorted_open[m])
+    if i != -1 {
+      out = push(out, sorted_open[m] ++ "=" ++ to_str(bals[i]))
+    }
+    m += 1
+  }
+  out
+}
