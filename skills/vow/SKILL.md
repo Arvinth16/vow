@@ -23,10 +23,13 @@ If neither works, say so and fall back to section 5 for the target language.
 | The code is | Do this |
 |---|---|
 | Logic in a Python project: pure functions, rules, calculations, parsers, validators | Write it in Vow. `vow build` emits a `.py` module the project imports. |
+| Existing Python you are changing but not rewriting | Put `@contract(requires=[...], ensures=[...], examples=[...])` from `vow.port` on the functions you touch and run `vow port FILE.py` (property tests + mutation audit; tested, not proved). |
 | Logic in another language | Write the core in Vow as an executable spec and verify it. Then port it, keeping the contracts as asserts and tests (section 5). |
 | Glue, UI, IO plumbing, config | Don't use Vow. Apply section 5 in the host language. |
 
-Keep `.vow` sources next to their generated `.py` and commit both. Never edit the generated file.
+Keep `.vow` sources next to their generated `.py` and commit both. Never edit the generated file. Split larger programs into modules (`use geo::shapes`); verify each module file.
+
+When you change existing code, update the contracts the change request touches so they state the new behaviour, and keep every other contract as it is: the untouched contracts are what catch regressions. Changing a locked contract is a human's decision (section 3).
 
 ## 2. The protocol
 

@@ -1,0 +1,194 @@
+/// Stock with reservations. See SPEC.md.
+/// Errors are Err("amount"), Err("sku"), then Err("stock") or Err("reserved").
+struct Item {
+  sku: Str,
+  qty: Int,
+  reserved: Int,
+}
+
+/// One reservation request for reserve_many.
+struct Req {
+  sku: Str,
+  n: Int,
+}
+
+/// Index of the item with this sku, or -1.
+fn find_sku(items: List[Item], sku: Str) -> Int
+  ensures -1 <= result && result < len(items)
+  ensures result >= 0 ==> items[result].sku == sku
+  ensures result == -1 ==> (forall i in range(0, len(items)): items[i].sku != sku)
+{
+  var i = 0
+  while i < len(items)
+    invariant 0 <= i && i <= len(items)
+    invariant forall j in range(0, i): items[j].sku != sku
+    decreases len(items) - i
+  {
+    if items[i].sku == sku {
+      return i
+    }
+    i += 1
+  }
+  -1
+}
+
+fn reserve(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> result == Err("sku")
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)):
+    unwrap_or(result, items)[i].sku == items[i].sku && unwrap_or(result, items)[i].qty == items[i].qty
+  ensures is_ok(result) ==> forall i in range(0, len(items)): unwrap_or(result, items)[i].reserved >= items[i].reserved
+  ensures match result {
+    Ok(_) => true,
+    Err(e) => e == "amount" || e == "sku" || e == "stock",
+  }
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "a", 4) == Ok([Item { sku: "a", qty: 5, reserved: 5 }])
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "a", 5) == Err("stock")
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "z", 1) == Err("sku")
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "a", 0) == Err("amount")
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Err("sku")
+  }
+  let it = items[k]
+  if it.qty - it.reserved < n {
+    return Err("stock")
+  }
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty, reserved: it.reserved + n }))
+}
+
+fn release(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> result == Err("sku")
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)):
+    unwrap_or(result, items)[i].sku == items[i].sku && unwrap_or(result, items)[i].qty == items[i].qty
+  example release([Item { sku: "b", qty: 2, reserved: 2 }], "b", 2) == Ok([Item { sku: "b", qty: 2, reserved: 0 }])
+  example release([Item { sku: "a", qty: 5, reserved: 1 }], "a", 2) == Err("reserved")
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Err("sku")
+  }
+  let it = items[k]
+  if n > it.reserved {
+    return Err("reserved")
+  }
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty, reserved: it.reserved - n }))
+}
+
+fn ship(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> result == Err("sku")
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)): unwrap_or(result, items)[i].sku == items[i].sku
+  example ship([Item { sku: "b", qty: 2, reserved: 2 }], "b", 1) == Ok([Item { sku: "b", qty: 1, reserved: 1 }])
+  example ship([Item { sku: "a", qty: 5, reserved: 1 }], "a", 2) == Err("reserved")
+  example ship([Item { sku: "b", qty: 2, reserved: 2 }], "b", 2) == Ok([Item { sku: "b", qty: 0, reserved: 0 }])
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Err("sku")
+  }
+  let it = items[k]
+  if n > it.reserved {
+    return Err("reserved")
+  }
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty - n, reserved: it.reserved - n }))
+}
+
+/// Add n units to the sku's qty; an unknown sku is appended as a new item with reserved 0.
+fn restock(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> is_ok(result) && len(unwrap_or(result, items)) == len(items) + 1
+  ensures n > 0 && find_sku(items, sku) == -1 ==> unwrap_or(result, items)[len(items)] == Item { sku: sku, qty: n, reserved: 0 }
+  ensures n > 0 && find_sku(items, sku) >= 0 ==> is_ok(result) && len(unwrap_or(result, items)) == len(items)
+  ensures n > 0 && find_sku(items, sku) >= 0 ==> unwrap_or(result, items)[find_sku(items, sku)].qty == items[find_sku(items, sku)].qty + n
+  ensures n > 0 && find_sku(items, sku) >= 0 ==> (forall i in range(0, len(items)):
+    i != find_sku(items, sku) ==> unwrap_or(result, items)[i] == items[i])
+  example restock([Item { sku: "a", qty: 5, reserved: 1 }], "a", 3) == Ok([Item { sku: "a", qty: 8, reserved: 1 }])
+  example restock([Item { sku: "a", qty: 5, reserved: 1 }], "z", 2) == Ok([Item { sku: "a", qty: 5, reserved: 1 }, Item { sku: "z", qty: 2, reserved: 0 }])
+  example restock([Item { sku: "a", qty: 5, reserved: 1 }], "a", 0) == Err("amount")
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Ok(push(items, Item { sku: sku, qty: n, reserved: 0 }))
+  }
+  let it = items[k]
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty + n, reserved: it.reserved }))
+}
+
+/// Apply every request in order as reserve calls. All or nothing: the first failing
+/// request's error is returned and nothing is reserved.
+fn reserve_many(items: List[Item], reqs: List[Req]) -> Result[List[Item], Str]
+  ensures len(reqs) == 0 ==> result == Ok(items)
+  ensures match result {
+    Ok(_) => true,
+    Err(e) => e == "amount" || e == "sku" || e == "stock" || e == "reserved",
+  }
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)):
+    unwrap_or(result, items)[i].sku == items[i].sku && unwrap_or(result, items)[i].qty == items[i].qty && unwrap_or(result, items)[i].reserved >= items[i].reserved
+  example reserve_many([Item { sku: "a", qty: 5, reserved: 1 }, Item { sku: "b", qty: 2, reserved: 0 }], [Req { sku: "a", n: 2 }, Req { sku: "b", n: 1 }]) == Ok([Item { sku: "a", qty: 5, reserved: 3 }, Item { sku: "b", qty: 2, reserved: 1 }])
+  example reserve_many([Item { sku: "a", qty: 5, reserved: 1 }], []) == Ok([Item { sku: "a", qty: 5, reserved: 1 }])
+  example reserve_many([Item { sku: "a", qty: 5, reserved: 1 }], [Req { sku: "a", n: 2 }, Req { sku: "a", n: 3 }]) == Err("stock")
+  example reserve_many([Item { sku: "a", qty: 5, reserved: 1 }], [Req { sku: "a", n: 1 }, Req { sku: "z", n: 1 }]) == Err("sku")
+  example reserve_many([Item { sku: "a", qty: 5, reserved: 1 }], [Req { sku: "a", n: 0 }]) == Err("amount")
+{
+  var acc = items
+  var i = 0
+  while i < len(reqs)
+    invariant 0 <= i && i <= len(reqs)
+    invariant i == 0 ==> acc == items
+    invariant len(acc) == len(items)
+    invariant forall j in range(0, len(items)): acc[j].sku == items[j].sku && acc[j].qty == items[j].qty && acc[j].reserved >= items[j].reserved
+    decreases len(reqs) - i
+  {
+    match reserve(acc, reqs[i].sku, reqs[i].n) {
+      Ok(next) => { acc = next },
+      Err(e) => { return Err(e) },
+    }
+    i += 1
+  }
+  Ok(acc)
+}
+
+/// Skus whose available units (qty - reserved) are below threshold, sorted alphabetically.
+fn low_stock(items: List[Item], threshold: Int) -> List[Str]
+  ensures is_sorted(result)
+  ensures forall s in result: exists j in range(0, len(items)): items[j].sku == s && items[j].qty - items[j].reserved < threshold
+  ensures forall j in range(0, len(items)): (items[j].qty - items[j].reserved < threshold) ==> contains(result, items[j].sku)
+  example low_stock([Item { sku: "a", qty: 5, reserved: 1 }, Item { sku: "b", qty: 2, reserved: 0 }, Item { sku: "c", qty: 10, reserved: 9 }], 3) == ["b", "c"]
+  example low_stock([Item { sku: "z", qty: 1, reserved: 0 }, Item { sku: "m", qty: 1, reserved: 0 }], 2) == ["m", "z"]
+  example low_stock([Item { sku: "a", qty: 5, reserved: 1 }], 0) == []
+  example low_stock([], 5) == []
+{
+  var acc: List[Str] = []
+  var i = 0
+  while i < len(items)
+    invariant 0 <= i && i <= len(items)
+    invariant forall s in acc: exists j in range(0, i): items[j].sku == s && items[j].qty - items[j].reserved < threshold
+    invariant forall j in range(0, i): (items[j].qty - items[j].reserved < threshold) ==> contains(acc, items[j].sku)
+    decreases len(items) - i
+  {
+    if items[i].qty - items[i].reserved < threshold {
+      acc = push(acc, items[i].sku)
+    }
+    i += 1
+  }
+  sorted(acc)
+}

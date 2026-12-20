@@ -243,7 +243,8 @@ def audit_function(prog: A.Program, fn_name: str, max_examples: int = 100,
 def audit_all(prog: A.Program, max_examples: int = 100, only: Optional[set[str]] = None) -> list[AuditReport]:
     out = []
     for it in prog.items:
-        if isinstance(it, A.FnDecl) and it.body is not None and not it.effects and it.name != "main":
+        if isinstance(it, A.FnDecl) and it.body is not None and not it.effects and it.name != "main" \
+                and not it.module:
             if only and it.name not in only:
                 continue
             out.append(audit_function(prog, it.name, max_examples))

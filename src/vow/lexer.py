@@ -11,7 +11,7 @@ KEYWORDS = {
     "fn", "let", "var", "if", "else", "match", "while", "for", "in", "return", "assert",
     "requires", "ensures", "effects", "decreases", "invariant", "partial", "example",
     "extern", "struct", "enum", "type", "where", "const", "test", "true", "false",
-    "forall", "exists", "hole", "break", "continue",
+    "forall", "exists", "hole", "break", "continue", "use",
 }
 
 # Longest first so that "==>" wins over "==".
@@ -28,7 +28,7 @@ FOREIGN = {
     "None_": "None", "elif": "else if", "def": "fn", "function": "fn", "const_": "const",
     "throw": "return Err(...)", "raise": "return Err(...)", "try": "the `?` operator on a Result",
     "catch": "match on a Result", "loop": "while cond ... decreases ...", "mut": "var",
-    "self_": "self",
+    "self_": "self", "import": "use", "lambda": "fn(x: T) -> U { ... }",
 }
 
 

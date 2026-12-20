@@ -36,13 +36,24 @@ def _too_deep(what: str) -> Diagnostic:
                       "split deeply nested expressions into `let` bindings or helper functions")
 
 
-def compile_source(src: str, path: str = "<input>") -> Compiled:
+def parse_program(src: str, path: str = "<input>") -> tuple[Optional[A.Program], list[Diagnostic]]:
+    """Parse a file and bring in the modules it `use`s. Errors come back as diagnostics."""
     try:
         prog = parse(src, path)
     except VowError as e:
-        return Compiled(None, [e.diag])
+        return None, [e.diag]
     except RecursionError:
-        return Compiled(None, [_too_deep("parser recursion limit")])
+        return None, [_too_deep("parser recursion limit")]
+    from .modules import resolve_uses
+    base = Path(path).resolve().parent if path != "<input>" else Path.cwd()
+    diags = resolve_uses(prog, base, [Path(path).resolve()] if path != "<input>" else [])
+    return (None if diags else prog), diags
+
+
+def compile_source(src: str, path: str = "<input>") -> Compiled:
+    prog, diags = parse_program(src, path)
+    if prog is None:
+        return Compiled(None, diags)
     return compile_program(prog)
 
 

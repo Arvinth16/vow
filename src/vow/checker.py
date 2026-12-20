@@ -19,6 +19,7 @@ from .vtypes import (BOOL, EFFECTS, FLOAT, GENERIC_ARITY, INT, NAT, NEVER, PRIMS
                     T, Ty, TVar, builtin_overloads, fresh)
 
 CTOR_BUILTINS = {"Some", "None", "Ok", "Err"}
+SHADOWABLE = {"map", "filter", "fold", "find"}   # builtins added in 0.2; older programs may define them
 
 
 @dataclass
@@ -66,6 +67,7 @@ class CheckResult:
     consts: dict[str, A.ConstDecl]
     recursive: set[str]
     scc_of: dict = field(default_factory=dict)
+    captures: dict = field(default_factory=dict)    # id(Lambda) -> names of the `let` bindings it reads
 
     @property
     def ok(self) -> bool:
@@ -95,6 +97,10 @@ class Checker:
         self.ctx = Ctx(None, "const", set(), "global")
         self.pending_lets: list[tuple[A.Let, T]] = []
         self.loop_depth = 0
+        self.tenv: dict[str, T] = {}          # type parameters in scope (rigid) or being instantiated
+        self.lambda_floor = 0                 # scopes below this index are outside the innermost fn value
+        self.lambda_stack: list[A.Lambda] = []
+        self.captures: dict[int, list[str]] = {}
 
     # ------------------------------------------------------------ reporting
     def err(self, code: str, span: A.Span, msg: str, fix: str = "", **ctx) -> None:
@@ -119,6 +125,10 @@ class Checker:
 
     # ------------------------------------------------------------ types
     def resolve_ref(self, t: A.TypeRef) -> T:
+        if t.name in self.tenv and not t.args:
+            return self.tenv[t.name]
+        if t.name == "Fn":
+            return Ty("Fn", tuple(self.resolve_ref(a) for a in t.args))
         if t.name in PRIMS or t.name == "Nat":
             if t.args:
                 self.err("V003", t.span, f"`{t.name}` takes no type arguments")
@@ -219,6 +229,16 @@ class Checker:
                 return s[name]
         return None
 
+    def lookup_use(self, name: str, span: A.Span, assigning: bool = False) -> Optional[Var]:
+        """lookup() for a use in code: records closure captures and rejects capturing a `var`."""
+        from .infer_fn import note_capture
+        for i in range(len(self.scopes) - 1, -1, -1):
+            if name in self.scopes[i]:
+                v = self.scopes[i][name]
+                note_capture(self, name, i, v.mutable, span, assigning)
+                return v
+        return None
+
     def scope_summary(self) -> dict[str, str]:
         out: dict[str, str] = {}
         for s in self.scopes:
@@ -230,6 +250,10 @@ class Checker:
     def run(self) -> CheckResult:
         for item in self.prog.items:
             name = getattr(item, "name", None)
+            if isinstance(item, A.Use):
+                self.err("V002", item.span, f"module `{'::'.join(item.path)}` was not loaded",
+                         "compile the file with `vow check FILE.vow` so `use` can find modules next to it")
+                continue
             if isinstance(item, A.TestDecl):
                 continue
             tables = [self.structs, self.enums, self.refinements, self.fns, self.consts]
@@ -243,7 +267,10 @@ class Checker:
             elif isinstance(item, A.TypeDecl):
                 self.refinements[item.name] = item
             elif isinstance(item, A.FnDecl):
-                if builtin_overloads(item.name) is not None or item.name in CTOR_BUILTINS:
+                if item.name in SHADOWABLE:
+                    self.warn("V011", item.span, f"`{item.name}` hides the builtin `{item.name}` in this program",
+                              "rename it if you meant to use the builtin")
+                elif builtin_overloads(item.name) is not None or item.name in CTOR_BUILTINS:
                     self.err("V011", item.span, f"`{item.name}` is a builtin and cannot be redefined")
                 self.fns[item.name] = item
             elif isinstance(item, A.ConstDecl):
@@ -284,7 +311,7 @@ class Checker:
                 ob.target = self.sub.resolve(ob.target)
         return CheckResult(self.prog, self.diags, self.obligations, types, self.obl_by_node,
                            coercions, self.calls, self.structs, self.enums, self.refinements,
-                           self.fns, self.consts, self.recursive, self.scc_of)
+                           self.fns, self.consts, self.recursive, self.scc_of, self.captures)
 
     def has_tvar(self, t: T) -> bool:
         if isinstance(t, TVar):
@@ -314,6 +341,14 @@ class Checker:
         self.pop()
 
     def check_fn(self, fn: A.FnDecl) -> None:
+        from .infer_fn import check_tparams
+        self.tenv = check_tparams(self, fn)
+        try:
+            self._check_fn(fn)
+        finally:
+            self.tenv = {}
+
+    def _check_fn(self, fn: A.FnDecl) -> None:
         for eff in fn.effects:
             if eff not in EFFECTS:
                 self.err("V006", fn.span, f"unknown effect `{eff}`",
@@ -426,7 +461,7 @@ class Checker:
             self.bind(s.name, vt, s.mutable, s.span)
             return UNIT
         if isinstance(s, A.Assign):
-            v = self.lookup(s.name)
+            v = self.lookup_use(s.name, s.span, assigning=True)
             if v is None:
                 self.err("V002", s.span, f"unknown variable `{s.name}`",
                          self.suggest(s.name, self.scope_summary()))
@@ -483,6 +518,9 @@ class Checker:
                 self.err("V017", s.span, f"`{word}` is only allowed inside a `while` or `for` loop body")
             return NEVER
         if isinstance(s, A.Return):
+            from .infer_fn import in_lambda_error
+            if in_lambda_error(self, "return", s.span):
+                return NEVER
             fn = self.ctx.fn
             if fn is None or self.ctx.mode != "body":
                 self.err("V017", s.span, "`return` is only allowed in a function body")
@@ -544,8 +582,8 @@ def check(prog: A.Program) -> CheckResult:
 
 
 def _callees(node: object, out: set[str]) -> set[str]:
-    if isinstance(node, A.Call) and isinstance(node.func, A.Name):
-        out.add(node.func.id)
+    if isinstance(node, A.Name):        # calls, and functions passed as values
+        out.add(node.id)
     if isinstance(node, list):
         for x in node:
             _callees(x, out)

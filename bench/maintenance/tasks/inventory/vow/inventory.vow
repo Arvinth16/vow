@@ -1,0 +1,97 @@
+/// Stock with reservations. See SPEC.md.
+/// Errors are Err("amount"), Err("sku"), then Err("stock") or Err("reserved").
+struct Item {
+  sku: Str,
+  qty: Int,
+  reserved: Int,
+}
+
+/// Index of the item with this sku, or -1.
+fn find_sku(items: List[Item], sku: Str) -> Int
+  ensures -1 <= result && result < len(items)
+  ensures result >= 0 ==> items[result].sku == sku
+  ensures result == -1 ==> (forall i in range(0, len(items)): items[i].sku != sku)
+{
+  var i = 0
+  while i < len(items)
+    invariant 0 <= i && i <= len(items)
+    invariant forall j in range(0, i): items[j].sku != sku
+    decreases len(items) - i
+  {
+    if items[i].sku == sku {
+      return i
+    }
+    i += 1
+  }
+  -1
+}
+
+fn reserve(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> result == Err("sku")
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)):
+    unwrap_or(result, items)[i].sku == items[i].sku && unwrap_or(result, items)[i].qty == items[i].qty
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "a", 4) == Ok([Item { sku: "a", qty: 5, reserved: 5 }])
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "a", 5) == Err("stock")
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "z", 1) == Err("sku")
+  example reserve([Item { sku: "a", qty: 5, reserved: 1 }], "a", 0) == Err("amount")
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Err("sku")
+  }
+  let it = items[k]
+  if it.qty - it.reserved < n {
+    return Err("stock")
+  }
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty, reserved: it.reserved + n }))
+}
+
+fn release(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> result == Err("sku")
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)):
+    unwrap_or(result, items)[i].sku == items[i].sku && unwrap_or(result, items)[i].qty == items[i].qty
+  example release([Item { sku: "b", qty: 2, reserved: 2 }], "b", 2) == Ok([Item { sku: "b", qty: 2, reserved: 0 }])
+  example release([Item { sku: "a", qty: 5, reserved: 1 }], "a", 2) == Err("reserved")
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Err("sku")
+  }
+  let it = items[k]
+  if n > it.reserved {
+    return Err("reserved")
+  }
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty, reserved: it.reserved - n }))
+}
+
+fn ship(items: List[Item], sku: Str, n: Int) -> Result[List[Item], Str]
+  ensures n <= 0 ==> result == Err("amount")
+  ensures n > 0 && find_sku(items, sku) == -1 ==> result == Err("sku")
+  ensures is_ok(result) ==> len(unwrap_or(result, items)) == len(items)
+  ensures is_ok(result) ==> forall i in range(0, len(items)): unwrap_or(result, items)[i].sku == items[i].sku
+  example ship([Item { sku: "b", qty: 2, reserved: 2 }], "b", 1) == Ok([Item { sku: "b", qty: 1, reserved: 1 }])
+  example ship([Item { sku: "a", qty: 5, reserved: 1 }], "a", 2) == Err("reserved")
+{
+  if n <= 0 {
+    return Err("amount")
+  }
+  let k = find_sku(items, sku)
+  if k < 0 {
+    return Err("sku")
+  }
+  let it = items[k]
+  if n > it.reserved {
+    return Err("reserved")
+  }
+  Ok(set(items, k, Item { sku: it.sku, qty: it.qty - n, reserved: it.reserved - n }))
+}

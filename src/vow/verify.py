@@ -17,9 +17,10 @@ from . import syntax as A
 from .audit import audit_all
 from .lock import compare as compare_lock
 from .pipeline import Compiled, compile_file, load_module, unload
-from .proptest import _Timeout, run_tests, test_all, time_limit
+from .proptest import _Timeout, run_tests, show_inputs, test_all, time_limit
 from .prover import Prover, State, prove
 from .runtime import PreconditionError, VowContractError
+from .symvals import make_solver
 
 
 @dataclass
@@ -45,9 +46,10 @@ class Receipt:
 def confirm(mod, fn: str, ob: dict) -> Optional[bool]:
     """Run a solver counterexample through the compiled code. True = reproduced."""
     cex = ob.get("cex") or {}
-    if not cex or any(v is None for v in cex.values()):
+    meta = mod.__vow_meta__[fn]
+    if (not cex and meta["params"]) or any(v is None for v in cex.values()):
         return None
-    f = mod.__vow_meta__[fn]["fn"]
+    f = meta["fn"]
     try:
         with time_limit(2.0):
             f(*cex.values())
@@ -72,6 +74,7 @@ def vacuous_ensures(c: Compiled) -> list[dict]:
         if not fn.ensures or fn.body is None or str(fn.ret) == "Unit":
             continue
         try:
+            p.types.tparams, p.types.tsubst = set(fn.tparams), {}
             env, tys, facts = {}, {}, []
             for prm in fn.params:
                 t = p.types.ref(prm.type)
@@ -81,8 +84,7 @@ def vacuous_ensures(c: Compiled) -> list[dict]:
             st = State(env, tys, tuple(facts))
             reqs = [p.eval_bool(st, q, check=False) for q in fn.requires]
             if reqs:
-                s = z3.Solver()
-                s.set(timeout=2000)
+                s = make_solver(2000)
                 s.add(*facts, *reqs)
                 if s.check() == z3.unsat:
                     from .pretty import expr as show
@@ -97,8 +99,7 @@ def vacuous_ensures(c: Compiled) -> list[dict]:
             env["result"], tys["result"] = res, rt
             st2 = State(env, tys, tuple(facts) + tuple(rf))
             for e in fn.ensures:
-                s = z3.Solver()
-                s.set(timeout=2000)
+                s = make_solver(2000)
                 s.add(*facts, *rf, *reqs, z3.Not(p.eval_bool(st2, e, check=False)))
                 if s.check() == z3.unsat:
                     from .pretty import expr as show
@@ -122,6 +123,7 @@ def complete_contracts(c: Compiled) -> list[str]:
         if not fn.ensures or fn.body is None or str(fn.ret) == "Unit" or fn.effects:
             continue
         try:
+            p.types.tparams, p.types.tsubst = set(fn.tparams), {}
             env, tys, facts = {}, {}, []
             for prm in fn.params:
                 t = p.types.ref(prm.type)
@@ -141,8 +143,7 @@ def complete_contracts(c: Compiled) -> list[str]:
                 e2["result"], t2["result"] = res, rt
                 s2 = State(e2, t2, tuple(facts))
                 ens += [p.eval_bool(s2, e, check=False) for e in fn.ensures]
-            s = z3.Solver()
-            s.set(timeout=3000)
+            s = make_solver(3000)
             s.add(*facts, *reqs, *ens, z3.Not(sym_eq(results[0], results[1])))
             if s.check() == z3.unsat:
                 out.append(fn.name)
@@ -179,6 +180,12 @@ def verify(path: str | Path, max_examples: int = 200, do_audit: bool = True, do_
                             d["reason"] = ("the solver's counterexample did not fail when run, so a loop "
                                            "invariant or a callee's ensures is probably too weak to prove "
                                            "this; strengthen it to get a proof")
+                        elif d["confirmed"] is None:
+                            d["status"] = "unknown"
+                            d["reason"] = ("the solver found a possible counterexample that Vow cannot rebuild "
+                                           "as Python values (e.g. a list of structs), so it was not run; it "
+                                           "may come from a missing invariant or callee ensures. The property "
+                                           "tests below check this obligation on real inputs")
                     rec.obligations.append(d)
             rec.vacuous = vacuous_ensures(c)
             rec.complete = complete_contracts(c)
@@ -213,7 +220,7 @@ def verify(path: str | Path, max_examples: int = 200, do_audit: bool = True, do_
     unknown = [o for o in rec.obligations if o["status"] == "unknown"]
     never_returns = sorted({o["fn"] for o in rec.obligations if o["status"] == "unreached"
                             and o["kind"] == "ensures"})
-    partial = sorted(n for n, d in c.result.fns.items() if d.partial)
+    partial = sorted(d.name for d in c.result.program.fns() if d.partial)
     if refuted:
         rec.reasons.append(f"{len(refuted)} obligation(s) refuted by the solver")
     if failed:
@@ -288,7 +295,7 @@ def render(rec: Receipt) -> str:
             eq = len(audits[n].get("equivalent", []))
             real = audits[n]["total"] - eq
             killed = round(100 * (real - len(audits[n]["survivors"])) / real) if real else 100
-            parts.append(f"audit {killed}% of {real} mutants killed" + (f" ({eq} equivalent)" if eq else ""))
+            parts.append(f"audit {killed}% of {real} mutant{'' if real == 1 else 's'} killed" + (f" ({eq} equivalent)" if eq else ""))
         if n in rec.complete:
             parts.append("contract complete")
         lines.append(f"  {n}: " + ", ".join(parts))
@@ -297,14 +304,14 @@ def render(rec: Receipt) -> str:
             lines.append(f"      {tag} [{o['id']}] line {o['line']}: {o['text']}")
             if o.get("cex") and o["status"] == "refuted":
                 conf = {True: " (confirmed by running it)", None: ""}.get(o.get("confirmed"), "")
-                lines.append(f"        counterexample: {o['cex']}{conf}")
+                lines.append(f"        counterexample: {show_inputs(o['cex'])}{conf}")
             elif o.get("reason"):
                 lines.append(f"        {o['reason']}")
         t = tests.get(n)
         if t and t.get("failure"):
             fl = t["failure"]
             lines.append(f"      TEST FAILURE [{fl['obligation']}] {fl['message']}")
-            lines.append(f"        minimal input: {fl['input']}")
+            lines.append("        minimal input: {" + ", ".join(f"{k}: {v}" for k, v in fl["input"].items()) + "}")
         for ef in (t or {}).get("example_failures", []):
             lines.append(f"      EXAMPLE FAILED: {ef['example']} ({ef['error']})")
         if t and t["status"] == "unsat":

@@ -1,0 +1,162 @@
+{
+  "haiku": {
+    "plain": {
+      "ledger": {
+        "task": "ledger",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "booking": {
+        "task": "booking",
+        "passed": 400,
+        "total": 400,
+        "failures": []
+      },
+      "pricing": {
+        "task": "pricing",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "inventory": {
+        "task": "inventory",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      }
+    },
+    "port": {
+      "ledger": {
+        "task": "ledger",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "booking": {
+        "task": "booking",
+        "passed": 400,
+        "total": 400,
+        "failures": []
+      },
+      "pricing": {
+        "task": "pricing",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "inventory": {
+        "task": "inventory",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      }
+    },
+    "vow": {
+      "ledger": {
+        "task": "ledger",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "booking": {
+        "task": "booking",
+        "passed": 400,
+        "total": 400,
+        "failures": []
+      },
+      "pricing": {
+        "task": "pricing",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "inventory": {
+        "task": "inventory",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      }
+    }
+  },
+  "sonnet": {
+    "plain": {
+      "ledger": {
+        "task": "ledger",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "booking": {
+        "task": "booking",
+        "passed": 400,
+        "total": 400,
+        "failures": []
+      },
+      "pricing": {
+        "task": "pricing",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "inventory": {
+        "task": "inventory",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      }
+    },
+    "port": {
+      "ledger": {
+        "task": "ledger",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "booking": {
+        "task": "booking",
+        "passed": 400,
+        "total": 400,
+        "failures": []
+      },
+      "pricing": {
+        "task": "pricing",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "inventory": {
+        "task": "inventory",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      }
+    },
+    "vow": {
+      "ledger": {
+        "task": "ledger",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "booking": {
+        "task": "booking",
+        "passed": 400,
+        "total": 400,
+        "failures": []
+      },
+      "pricing": {
+        "task": "pricing",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      },
+      "inventory": {
+        "task": "inventory",
+        "passed": 500,
+        "total": 500,
+        "failures": []
+      }
+    }
+  }
+}

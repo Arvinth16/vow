@@ -1,0 +1,8 @@
+vow verify pricing.vow
+  valid_lines: proved 10/10, tests pass (200 inputs, 0 examples), audit 100% of 16 mutants killed (2 equivalent), contract complete
+  subtotal: proved 7/7, tests pass (200 inputs, 0 examples), audit 100% of 13 mutants killed
+  line_bulk: proved 2/2, tests pass (200 inputs, 3 examples), audit 100% of 16 mutants killed (1 equivalent), contract complete
+  bulk_discount: proved 15/15, tests pass (200 inputs, 3 examples), audit 100% of 11 mutants killed
+  total: proved 10/10, tests pass (200 inputs, 7 examples), audit 100% of 23 mutants killed, contract complete
+  note: no lock file; run `vow lock` once the contracts express the intent
+VERDICT: PASS in 57.12s

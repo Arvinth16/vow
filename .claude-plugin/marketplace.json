@@ -7,7 +7,7 @@
       "name": "vow",
       "source": "./",
       "description": "Claude writes verified code: contracts, z3 proofs, contract-derived property tests, mutation audits, and a Stop hook that blocks unverified work.",
-      "version": "0.1.3",
+      "version": "0.2.0",
       "category": "development"
     }
   ]

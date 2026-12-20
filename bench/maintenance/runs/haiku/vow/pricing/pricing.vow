@@ -1,0 +1,160 @@
+/// Cart pricing in cents. See SPEC.md.
+/// Errors are Err("line") and Err("code"), checked in that order.
+struct Line {
+  unit_cents: Int,
+  qty: Int,
+}
+
+fn valid_lines(lines: List[Line]) -> Bool
+  ensures result == (forall i in range(0, len(lines)): lines[i].unit_cents >= 0 && lines[i].qty > 0)
+{
+  var i = 0
+  while i < len(lines)
+    invariant 0 <= i && i <= len(lines)
+    invariant forall j in range(0, i): lines[j].unit_cents >= 0 && lines[j].qty > 0
+    decreases len(lines) - i
+  {
+    if lines[i].unit_cents < 0 || lines[i].qty <= 0 {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+fn subtotal(lines: List[Line]) -> Int
+  requires valid_lines(lines)
+  ensures result >= 0
+{
+  var acc = 0
+  var i = 0
+  while i < len(lines)
+    invariant 0 <= i && i <= len(lines) && acc >= 0
+    decreases len(lines) - i
+  {
+    acc += lines[i].unit_cents * lines[i].qty
+    i += 1
+  }
+  acc
+}
+
+/// BULK discount for one line: 5% of unit_cents * qty when qty >= 10, rounded half up to the cent.
+fn bulk_line_discount(unit_cents: Int, qty: Int) -> Int
+  requires unit_cents >= 0 && qty > 0
+  ensures qty < 10 ==> result == 0
+  ensures qty >= 10 ==> result == (unit_cents * qty * 5 + 50) / 100
+  ensures result >= 0
+  example bulk_line_discount(1000, 10) == 500
+  example bulk_line_discount(1, 10) == 1
+  example bulk_line_discount(5, 10) == 3
+  example bulk_line_discount(1000, 9) == 0
+{
+  if qty >= 10 {
+    (unit_cents * qty * 5 + 50) / 100
+  } else {
+    0
+  }
+}
+
+fn bulk_discount(lines: List[Line]) -> Int
+  requires valid_lines(lines)
+  ensures result >= 0
+  example bulk_discount([Line { unit_cents: 5, qty: 10 }, Line { unit_cents: 5, qty: 9 }]) == 3
+  example bulk_discount([Line { unit_cents: 500, qty: 9 }]) == 0
+{
+  var acc = 0
+  var i = 0
+  while i < len(lines)
+    invariant 0 <= i && i <= len(lines) && acc >= 0
+    invariant forall j in range(0, i): lines[j].unit_cents >= 0 && lines[j].qty > 0
+    decreases len(lines) - i
+  {
+    acc += bulk_line_discount(lines[i].unit_cents, lines[i].qty)
+    i += 1
+  }
+  acc
+}
+
+/// A discount is capped at 5000 cents and at the subtotal.
+fn capped_discount(raw: Int, sub: Int) -> Int
+  requires raw >= 0 && sub >= 0
+  ensures result >= 0
+  ensures result <= raw && result <= sub && result <= 5000
+  ensures result == raw || result == sub || result == 5000
+  example capped_discount(100, 1000) == 100
+  example capped_discount(9000, 100000) == 5000
+  example capped_discount(900, 500) == 500
+{
+  var d = raw
+  if d > 5000 {
+    d = 5000
+  }
+  if d > sub {
+    d = sub
+  }
+  d
+}
+
+/// Shipping is 499 cents when the price after discount is below 5000; free from 5000 up.
+/// An empty cart costs 0 (no shipping).
+fn shipping_fee(lines: List[Line], price: Int) -> Int
+  requires price >= 0
+  ensures len(lines) == 0 ==> result == 0
+  ensures len(lines) > 0 && price < 5000 ==> result == 499
+  ensures price >= 5000 ==> result == 0
+  ensures result == 0 || result == 499
+  example shipping_fee([Line { unit_cents: 1, qty: 1 }], 4999) == 499
+  example shipping_fee([Line { unit_cents: 1, qty: 1 }], 5000) == 0
+  example shipping_fee([], 0) == 0
+{
+  if len(lines) == 0 || price >= 5000 {
+    0
+  } else {
+    499
+  }
+}
+
+/// Price charged for a valid cart after a discount that is already capped: items less discount, plus shipping.
+fn charge(lines: List[Line], discount: Int) -> Int
+  requires valid_lines(lines) && discount >= 0 && discount <= subtotal(lines)
+  ensures result == subtotal(lines) - discount + shipping_fee(lines, subtotal(lines) - discount)
+  ensures result >= 0
+  example charge([Line { unit_cents: 250, qty: 2 }, Line { unit_cents: 99, qty: 1 }], 0) == 1098
+  example charge([Line { unit_cents: 5000, qty: 1 }], 0) == 5000
+  example charge([], 0) == 0
+{
+  let price = subtotal(lines) - discount
+  price + shipping_fee(lines, price)
+}
+
+fn total(lines: List[Line], code: Str) -> Result[Int, Str]
+  ensures !valid_lines(lines) ==> result == Err("line")
+  ensures valid_lines(lines) && code != "" && code != "TEN" && code != "BULK" ==> result == Err("code")
+  ensures valid_lines(lines) && code == "" ==> result == Ok(charge(lines, 0))
+  ensures valid_lines(lines) && code == "TEN" ==> result == Ok(charge(lines, capped_discount(subtotal(lines) * 10 / 100, subtotal(lines))))
+  ensures valid_lines(lines) && code == "BULK" ==> result == Ok(charge(lines, capped_discount(bulk_discount(lines), subtotal(lines))))
+  example total([Line { unit_cents: 250, qty: 2 }, Line { unit_cents: 99, qty: 1 }], "") == Ok(1098)
+  example total([Line { unit_cents: 999, qty: 1 }], "TEN") == Ok(1399)
+  example total([Line { unit_cents: 100000, qty: 1 }], "TEN") == Ok(95000)
+  example total([Line { unit_cents: 500, qty: 10 }], "BULK") == Ok(5249)
+  example total([Line { unit_cents: 5, qty: 10 }], "BULK") == Ok(546)
+  example total([Line { unit_cents: 5, qty: 10 }, Line { unit_cents: 5, qty: 9 }], "BULK") == Ok(591)
+  example total([Line { unit_cents: 500, qty: 9 }], "BULK") == Ok(4999)
+  example total([Line { unit_cents: 100000, qty: 10 }], "BULK") == Ok(995000)
+  example total([Line { unit_cents: 5000, qty: 1 }], "") == Ok(5000)
+  example total([Line { unit_cents: 4999, qty: 1 }], "") == Ok(5498)
+  example total([], "") == Ok(0)
+  example total([Line { unit_cents: -1, qty: 1 }], "") == Err("line")
+  example total([Line { unit_cents: 1, qty: 0 }], "SAVE") == Err("line")
+  example total([Line { unit_cents: 1, qty: 1 }], "SAVE") == Err("code")
+{
+  if !valid_lines(lines) {
+    return Err("line")
+  }
+  if code != "" && code != "TEN" && code != "BULK" {
+    return Err("code")
+  }
+  let sub = subtotal(lines)
+  let raw = if code == "TEN" { sub * 10 / 100 } else if code == "BULK" { bulk_discount(lines) } else { 0 }
+  Ok(charge(lines, capped_discount(raw, sub)))
+}

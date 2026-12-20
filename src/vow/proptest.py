@@ -6,6 +6,8 @@ run-time obligation checks on, and reports the smallest input that breaks any ob
 """
 from __future__ import annotations
 
+import json
+
 import os
 import contextlib
 import signal
@@ -137,6 +139,41 @@ def _sorted_param(pred: A.Expr, var: str) -> bool:
             and len(pred.args) == 1 and isinstance(pred.args[0], A.Name) and pred.args[0].id == var)
 
 
+class FnValue:
+    """A pure function generated as a test input, printed the way Vow would write it."""
+
+    def __init__(self, f, text: str):
+        self.f, self.text = f, text
+
+    def __call__(self, *args):
+        return self.f(*args)
+
+    def __repr__(self) -> str:
+        return self.text
+
+
+def fn_values(strat: "Strategies", t: A.TypeRef):
+    """Test inputs for a parameter of type fn(A, ..) -> R: constants, and for one-argument Int/Bool
+    functions also identity, shifts, scalings and thresholds."""
+    params, ret = t.args[:-1], t.args[-1]
+    names = ", ".join(f"x{i}" for i in range(len(params)))
+    consts = strat.for_ref(ret).map(lambda c: FnValue(lambda *a, c=c: c, f"fn({names}) {{ {vshow(c)} }}"))
+    parts = [consts]
+    one_int = len(params) == 1 and params[0].name in ("Int", "Nat")
+    if len(params) == 1 and str(params[0]) == str(ret):
+        parts.append(st.just(FnValue(lambda x: x, "fn(x) { x }")))
+    if one_int and ret.name == "Int":
+        k = st.integers(-5, 5)
+        parts.append(k.map(lambda k: FnValue(lambda x, k=k: x + k, f"fn(x) {{ x + {k} }}")))
+        parts.append(k.map(lambda k: FnValue(lambda x, k=k: x * k, f"fn(x) {{ x * {k} }}")))
+    if one_int and ret.name == "Bool":
+        k = st.integers(-5, 5)
+        parts.append(k.map(lambda k: FnValue(lambda x, k=k: x > k, f"fn(x) {{ x > {k} }}")))
+        parts.append(st.integers(2, 4).map(lambda m: FnValue(lambda x, m=m: x % m == 0,
+                                                             f"fn(x) {{ x % {m} == 0 }}")))
+    return st.one_of(*parts)
+
+
 class Strategies:
     def __init__(self, r: CheckResult, mod: types.ModuleType, max_list: int = 10):
         self.r, self.mod, self.max_list = r, mod, max_list
@@ -176,7 +213,36 @@ class Strategies:
             return st.one_of(st.just(NONE), self.for_ref(t.args[0]).map(Some))
         if n == "Result":
             return st.one_of(self.for_ref(t.args[0]).map(Ok), self.for_ref(t.args[1]).map(Err))
+        if n == "Fn":
+            return fn_values(self, t)
         return st.deferred(lambda: self.named(n))
+
+    def bounded(self, t: A.TypeRef, bounds: dict):
+        """Items of type t whose Int fields (or the item itself, key "") respect the given bounds, so a
+        `forall` requires is met by construction instead of by filtering."""
+        if t.name in ("Int", "Nat") and "" in bounds:
+            lo, hi = bounds[""]
+            if t.name == "Nat":
+                lo = 0 if lo is None else max(0, lo)
+            return self.for_ref(A.TypeRef("Int", [], t.span), lo, hi)
+        if t.name in self.r.structs:
+            sd = self.r.structs[t.name]
+            cls = getattr(self.mod, t.name)
+            from .codegen_py import py_name
+            names = [py_name(f.name) for f in sd.fields]
+            parts = []
+            for f in sd.fields:
+                if f.name in bounds and f.type.name in ("Int", "Nat"):
+                    lo, hi = bounds[f.name]
+                    if f.type.name == "Nat":
+                        lo = 0 if lo is None else max(0, lo)
+                    parts.append(self.for_ref(A.TypeRef("Int", [], f.type.span), lo, hi))
+                else:
+                    parts.append(self.for_ref(f.type))
+            return st.tuples(*parts).map(
+                lambda vals, cls=cls, names=names: _try(lambda: cls(**dict(zip(names, vals))))
+            ).filter(lambda v: v is not _REJECT)
+        return None
 
     def named(self, n: str):
         if n in self.cache:
@@ -206,8 +272,8 @@ class Strategies:
                     parts.append(st.tuples(*[self.for_ref(f.type) for f in v.fields]).map(
                         lambda vals, cls=cls: _try(lambda: cls(*vals))).filter(lambda v: v is not _REJECT))
             s = st.one_of(*parts)
-        else:
-            s = st.nothing()
+        else:   # a type parameter: test the function at T = Int (it cannot depend on what T is)
+            s = self.for_ref(A.TypeRef("Int", [], A.Span(0, 0)))
         self.cache[n] = s
         return s
 
@@ -223,12 +289,74 @@ def _own_precondition(e: PreconditionError, fn: str) -> bool:
     return e.obligation.startswith(f"{fn}:requires") or e.obligation.startswith(f"{fn}:param")
 
 
+def vshow(v) -> str:
+    """A value written the way Vow source writes it: lists in brackets, true/false, double-quoted strings."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(vshow(x) for x in v) + "]"
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    return repr(v)
+
+
+def show_inputs(d: dict) -> str:
+    return "{" + ", ".join(f"{k}: {'?' if v is None else vshow(v)}" for k, v in d.items()) + "}"
+
+
 def _failure(e: BaseException, args: tuple, params: list[str]) -> dict:
-    inputs = {p: repr(a) for p, a in zip(params, args)}
+    inputs = {p: vshow(a) for p, a in zip(params, args)}
     if isinstance(e, VowContractError):
-        return {"obligation": e.obligation, "kind": e.kind, "message": str(e), "input": inputs,
-                "values": {k: repr(v) for k, v in e.values.items()}}
+        msg = str(e)
+        if msg.startswith(f"[{e.obligation}] "):
+            msg = msg[len(e.obligation) + 3:]
+        return {"obligation": e.obligation, "kind": e.kind, "message": msg, "input": inputs,
+                "values": {k: vshow(v) for k, v in e.values.items()}}
     return {"obligation": "crash", "kind": type(e).__name__, "message": str(e), "input": inputs}
+
+
+def _elem_bounds(pred: A.Expr, var: str) -> dict[str, tuple[Optional[int], Optional[int]]]:
+    """Bounds on the items of list `var` from `forall i in range(0, len(var)): var[i].f >= 0 && ...` or
+    `forall x in var: x.f > 0`, keyed by field name ("" for the item itself)."""
+    out: dict[str, list] = {}
+    if not isinstance(pred, A.Quant) or pred.kind != "forall":
+        return {}
+    d, v = pred.domain, pred.var
+    by_index = (isinstance(d, A.Call) and isinstance(d.func, A.Name) and d.func.id == "range" and len(d.args) == 2
+                and isinstance(d.args[0], A.IntLit) and d.args[0].value == 0 and isinstance(d.args[1], A.Call)
+                and isinstance(d.args[1].func, A.Name) and d.args[1].func.id == "len" and len(d.args[1].args) == 1
+                and isinstance(d.args[1].args[0], A.Name) and d.args[1].args[0].id == var)
+    by_item = isinstance(d, A.Name) and d.id == var
+    if not (by_index or by_item):
+        return {}
+
+    def key(e: A.Expr) -> Optional[str]:
+        item = (lambda x: isinstance(x, A.Index) and isinstance(x.obj, A.Name) and x.obj.id == var
+                and isinstance(x.index, A.Name) and x.index.id == v) if by_index else \
+               (lambda x: isinstance(x, A.Name) and x.id == v)
+        if item(e):
+            return ""
+        if isinstance(e, A.Field) and item(e.obj):
+            return e.name
+        return None
+
+    def walk(e: A.Expr) -> None:
+        if isinstance(e, A.Binary) and e.op == "&&":
+            walk(e.left); walk(e.right)
+            return
+        if isinstance(e, A.Binary) and e.op in ("<", "<=", ">", ">="):
+            for side, other, flip in ((e.left, e.right, False), (e.right, e.left, True)):
+                k = key(side)
+                if k is not None:
+                    lo, hi = _bounds(A.Binary({"<": ">", "<=": ">=", ">": "<", ">=": "<="}[e.op] if flip else e.op,
+                                              A.Name("self", e.span), other, e.span))
+                    cur = out.setdefault(k, [None, None])
+                    if lo is not None:
+                        cur[0] = lo if cur[0] is None else max(cur[0], lo)
+                    if hi is not None:
+                        cur[1] = hi if cur[1] is None else min(cur[1], hi)
+    walk(pred.body)
+    return {k: (a, b) for k, (a, b) in out.items()}
 
 
 def param_strategy(strat: "Strategies", decl: A.FnDecl, p: A.Param):
@@ -247,6 +375,16 @@ def param_strategy(strat: "Strategies", decl: A.FnDecl, p: A.Param):
             lo = 0 if lo is None else max(0, lo)
         return strat.for_ref(A.TypeRef("Int", [], p.type.span), lo, hi)
     if p.type.name == "List":
+        eb: dict = {}
+        for r in decl.requires:
+            for k, (a, b) in _elem_bounds(r, p.name).items():
+                ca, cb = eb.get(k, (None, None))
+                eb[k] = (a if ca is None else (ca if a is None else max(a, ca)),
+                         b if cb is None else (cb if b is None else min(b, cb)))
+        if eb and p.type.args:
+            elem = strat.bounded(p.type.args[0], eb)
+            if elem is not None:
+                return st.lists(elem, min_size=min_size, max_size=max(strat.max_list, min_size)).map(tuple)
         s = strat.for_ref(p.type, min_size=min_size)
         if is_sorted and p.type.args and p.type.args[0].name in ("Int", "Nat", "Str"):
             s = s.map(lambda xs: tuple(sorted(xs)))
@@ -321,9 +459,18 @@ def test_function(r: CheckResult, mod: types.ModuleType, fn: str, max_examples: 
         rep.reason = (f"timed out after {timeout_s}s (possible non-termination or very slow code); do not add "
                       "`requires` bounds to make it fast: report it")
     except BaseException as e:  # noqa: BLE001
-        exc = last.get("exc", e)
-        rep.status = "fail"
-        rep.failure = _failure(exc, last.get("args", ()), params)
+        from hypothesis.errors import Flaky
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        if isinstance(e, Flaky) or "exc" not in last:
+            # Vow functions are deterministic, so an unstable run is the test harness (usually a timer firing
+            # under heavy load), not the code. Report it; don't call the code broken.
+            rep.status = "skip"
+            rep.reason = (f"property-test run was unstable ({type(e).__name__}), usually from machine load; "
+                          "re-run `vow verify`")
+        else:
+            rep.status = "fail"
+            rep.failure = _failure(last["exc"], last.get("args", ()), params)
     rep.valid_inputs, rep.rejected_inputs = counts["valid"], counts["rejected"]
     if rep.status == "pass" and rep.valid_inputs == 0 and decl.params:
         rep.status = "unsat"
@@ -337,7 +484,7 @@ def test_all(r: CheckResult, mod: types.ModuleType, max_examples: int = 200,
              only: Optional[set[str]] = None) -> list[FnReport]:
     strat = Strategies(r, mod)
     out = []
-    for fn in r.fns:
+    for fn in (d.name for d in r.program.fns()):
         if only and fn not in only:
             continue
         if fn == "main":

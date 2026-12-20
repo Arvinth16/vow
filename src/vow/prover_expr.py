@@ -7,7 +7,7 @@ import z3
 
 from . import syntax as A
 from . import prover_builtins as PB
-from .symvals import SymList, SymStruct, SymSum, Unsupported, Val, str_val, sym_eq, uid
+from .symvals import SymList, SymStruct, SymSum, Unsupported, Val, lift, lower, str_val, sym_eq, uid
 from .vtypes import Ty
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ def eval_expr(p: "Prover", st: "State", e: A.Expr, check: bool) -> Results:
         for s2, vals in p.eval_seq(st, e.items, check):
             arr = z3.Array(uid("lit"), z3.IntSort(), sort)
             for k, v in enumerate(vals):
-                arr = z3.Store(arr, k, v)
+                arr = z3.Store(arr, k, lower(v))
             out.append((s2, SymList(arr, z3.IntVal(len(vals)))))
         return out
     if isinstance(e, A.Field):
@@ -60,7 +60,7 @@ def eval_expr(p: "Prover", st: "State", e: A.Expr, check: bool) -> Results:
                 p.check(s2, z3.And(i >= 0, i < n), p.obligation(e, "index"))
             s3 = p.assume(s2, z3.And(i >= 0, i < n))
             if isinstance(xs, SymList):
-                out.append((s3, xs.arr[i]))
+                out.append((s3, lift(xs.arr[i])))
             else:
                 out.append((s3, z3.SubString(xs, i, 1)))
         return out
@@ -105,7 +105,29 @@ def eval_expr(p: "Prover", st: "State", e: A.Expr, check: bool) -> Results:
         return try_(p, st, e, check)
     if isinstance(e, A.Quant):
         return quant(p, st, e, check)
+    if isinstance(e, A.Lambda):
+        opaque_closure(p, e)
+        return [(st, z3.Const(uid("fn"), p.types.sort(p.r.types[id(e)])))]
     raise Unsupported(type(e).__name__)
+
+
+def opaque_closure(p: "Prover", e: A.Lambda) -> None:
+    """The prover does not look inside fn values: their obligations are left to run-time checks and tests,
+    never counted as proved."""
+    def walk(n: object) -> None:
+        for o in p.r.obl_by_node.get(id(n), []):
+            res = p.results.get(o.id)
+            if res is not None and res.status != "refuted":
+                res.status, res.reason = "unknown", "inside a fn value (checked at run time and by tests)"
+        if isinstance(n, list):
+            for x in n:
+                walk(x)
+        elif hasattr(n, "__dataclass_fields__"):
+            for f in n.__dataclass_fields__:
+                if f != "span":
+                    walk(getattr(n, f))
+    walk(e.body)
+    p.opaque_nodes.add(id(e))
 
 
 def name(p: "Prover", st: "State", e: A.Name) -> Val:
@@ -114,6 +136,8 @@ def name(p: "Prover", st: "State", e: A.Name) -> Val:
     if e.id == "None":
         t = p.r.types.get(id(e))
         return make_sum(p, t if isinstance(t, Ty) else Ty("Option", (Ty("Int"),)), "None", [])
+    if p.r.calls.get(id(e)) == "fnref":
+        return z3.Const(f"fn.{e.id}", p.types.sort(p.r.types[id(e)]))
     if e.id in p.r.consts:
         c = p.r.consts[e.id]
         res = p.eval(st, c.value, check=False)
@@ -216,14 +240,57 @@ def call(p: "Prover", st: "State", e: A.Call, check: bool) -> Results:
         return out
     if kind == "user":
         return user_call(p, st, e, check)
+    if kind == "value":
+        # Function values are pure, so a call is an uninterpreted function of the value and its arguments:
+        # equal inputs give equal results, and nothing else is assumed.
+        fv = name(p, st, e.func)
+        ret_t = p.r.types[id(e)]
+        sort = p.types.sort(ret_t)
+        for s2, vals in p.eval_seq(st, e.args, check):
+            v = PB._uf(p, f"apply.{fv.sort()}", [fv] + vals, sort)
+            for f in p.types.refinement_facts(ret_t, v):
+                s2 = p.assume(s2, f)
+            out.append((s2, v))
+        return out
     for s2, vals in p.eval_seq(st, e.args, check):
         out += PB.builtin(p, s2, e, fname, vals, check)
+    return out
+
+
+def generic_binding(p: "Prover", callee: A.FnDecl, e: A.Call) -> dict:
+    """What each type parameter of a generic callee stands for at this call."""
+    out: dict = {}
+
+    def match_ref(tr: A.TypeRef, t) -> None:
+        if tr.name in callee.tparams and not tr.args:
+            out.setdefault(tr.name, t)
+        elif isinstance(t, Ty) and t.name == tr.name and len(t.args) == len(tr.args):
+            for a, b in zip(tr.args, t.args):
+                match_ref(a, b)
+    for prm, arg in zip(callee.params, e.args):
+        match_ref(prm.type, p.r.types.get(id(arg)))
+    match_ref(callee.ret, p.r.types.get(id(e)))
+    missing = [tp for tp in callee.tparams if tp not in out]
+    if missing:
+        raise Unsupported(f"cannot tell what {missing} stand for in this call to {callee.name}")
     return out
 
 
 def user_call(p: "Prover", st: "State", e: A.Call, check: bool) -> Results:
     assert isinstance(e.func, A.Name)
     callee = p.r.fns[e.func.id]
+    if not callee.tparams:
+        return _user_call(p, st, e, check, callee)
+    binding = generic_binding(p, callee, e)
+    saved = p.types.tsubst
+    p.types.tsubst = {**saved, **binding}
+    try:
+        return _user_call(p, st, e, check, callee)
+    finally:
+        p.types.tsubst = saved
+
+
+def _user_call(p: "Prover", st: "State", e: A.Call, check: bool, callee: A.FnDecl) -> Results:
     out = []
     for s2, args in p.eval_seq(st, e.args, check):
         env = {pp.name: a for pp, a in zip(callee.params, args)}
@@ -244,7 +311,7 @@ def user_call(p: "Prover", st: "State", e: A.Call, check: bool) -> Results:
             for r in callee.requires:
                 s2 = p.assume(s2, p.eval_bool(cs, r, check=False))
             ret_t = p.types.ref(callee.ret)
-            res, facts = p.types.fresh(ret_t, f"{callee.name}()")
+            res, facts = call_value(p, callee, args, ret_t)
             s3 = s2
             for f in facts:
                 s3 = p.assume(s3, f)
@@ -258,6 +325,31 @@ def user_call(p: "Prover", st: "State", e: A.Call, check: bool) -> Results:
             p.depth -= 1
         out.append((s3, res))
     return out
+
+
+def call_value(p: "Prover", callee: A.FnDecl, args: list, ret_t) -> tuple:
+    """The value of a call. A pure function's result is an uninterpreted function of its arguments, so
+    equal arguments give equal results, also inside a quantifier where the arguments depend on the bound
+    variable. Otherwise (effects, or a result z3 can't hold) a fresh value, which is only sound outside
+    quantifiers."""
+    if not callee.effects:
+        try:
+            flat = [lower(a) for a in args]
+            b = p.types.base(ret_t)
+            if b.name == "Unit":
+                return None, []
+            if b.name == "List":
+                es = p.types.sort(b.args[0])
+                v = SymList(PB._uf(p, f"call.{callee.name}.arr", flat, z3.ArraySort(z3.IntSort(), es)),
+                            PB._uf(p, f"call.{callee.name}.len", flat, z3.IntSort()))
+                return v, [v.len >= 0] + p.types.refinement_facts(ret_t, v)
+            v = lift(PB._uf(p, f"call.{callee.name}", flat, p.types.sort(ret_t)))
+            return v, p.types.refinement_facts(ret_t, v)
+        except Unsupported:
+            pass
+    if p.quant_depth > 0:
+        raise Unsupported(f"call to {callee.name} inside a quantifier")
+    return p.types.fresh(ret_t, f"{callee.name}()")
 
 
 def pattern(p: "Prover", pat: A.Pattern, v: Val) -> tuple[z3.BoolRef, dict]:
@@ -325,6 +417,14 @@ def try_(p: "Prover", st: "State", e: A.Try, check: bool) -> Results:
 
 
 def quant(p: "Prover", st: "State", e: A.Quant, check: bool) -> Results:
+    p.quant_depth += 1
+    try:
+        return _quant(p, st, e, check)
+    finally:
+        p.quant_depth -= 1
+
+
+def _quant(p: "Prover", st: "State", e: A.Quant, check: bool) -> Results:
     dom = e.domain
     out = []
     if isinstance(dom, A.Call) and isinstance(dom.func, A.Name) and dom.func.id == "range":
@@ -343,7 +443,7 @@ def quant(p: "Prover", st: "State", e: A.Quant, check: bool) -> Results:
         j = z3.Int(uid("j"))
         t = p.r.types.get(id(dom))
         et = t.args[0] if isinstance(t, Ty) and t.args else Ty("Int")
-        inner = p.bind(s2, e.var, xs.arr[j], et)
+        inner = p.bind(s2, e.var, lift(xs.arr[j]), et)
         guard = xs.in_bounds(j)
         body = p.eval_bool(p.assume(inner, guard), e.body, check)
         q = z3.ForAll([j], z3.Implies(guard, body)) if e.kind == "forall" else \

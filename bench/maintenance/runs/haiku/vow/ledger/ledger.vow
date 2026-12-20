@@ -1,0 +1,189 @@
+/// Account balances in cents, indexed by account number. See SPEC.md and CHANGES.md.
+/// Errors are Err("amount"), Err("kind"), Err("account"), Err("same"), Err("funds"), checked in that order.
+
+/// Withdrawal fee in cents: 1% of amount rounded up to the next cent, minimum 1 cent.
+fn fee(amount: Int) -> Int
+  requires amount > 0
+  ensures result >= 1
+  ensures result * 100 >= amount
+  ensures (result - 1) * 100 < amount
+  example fee(1) == 1
+  example fee(100) == 1
+  example fee(101) == 2
+  example fee(200) == 2
+{
+  (amount + 99) / 100
+}
+
+/// Apply one deposit, withdrawal or transfer. A withdrawal or transfer pays the fee from the source account;
+/// a transfer credits the full amount to dst.
+fn apply(balances: List[Nat], kind: Str, src: Int, dst: Int, amount: Int) -> Result[List[Nat], Str]
+  ensures amount <= 0 ==> result == Err("amount")
+  ensures amount > 0 && kind != "deposit" && kind != "withdraw" && kind != "transfer" ==> result == Err("kind")
+  ensures amount > 0 && kind == "transfer" && (src < 0 || src >= len(balances)) ==> result == Err("account")
+  ensures amount > 0 && kind == "transfer" && src >= 0 && src < len(balances) && (dst < 0 || dst >= len(balances)) ==>
+    result == Err("account")
+  ensures amount > 0 && kind == "transfer" && src >= 0 && src < len(balances) && dst >= 0 && dst < len(balances) && src == dst ==>
+    result == Err("same")
+  ensures is_ok(result) ==> len(unwrap_or(result, balances)) == len(balances)
+  ensures is_ok(result) ==> forall i in range(0, len(balances)):
+    i == src || (kind == "transfer" && i == dst) || unwrap_or(result, balances)[i] == balances[i]
+  ensures is_ok(result) && kind == "deposit" ==> unwrap_or(result, balances)[src] == balances[src] + amount
+  ensures amount > 0 && is_ok(result) && kind == "withdraw" ==>
+    unwrap_or(result, balances)[src] == balances[src] - amount - fee(amount)
+  ensures amount > 0 && is_ok(result) && kind == "transfer" ==>
+    unwrap_or(result, balances)[src] == balances[src] - amount - fee(amount) &&
+    unwrap_or(result, balances)[dst] == balances[dst] + amount
+  example apply([100, 5], "deposit", 1, 0, 20) == Ok([100, 25])
+  example apply([100, 5], "deposit", 0, 9, 5) == Ok([105, 5])
+  example apply([100, 5], "withdraw", 0, 0, 40) == Ok([59, 5])
+  example apply([100], "withdraw", 0, 7, 10) == Ok([89])
+  example apply([100], "withdraw", 0, 0, 0) == Err("amount")
+  example apply([100], "refund", 0, 0, 5) == Err("kind")
+  example apply([100], "deposit", 3, 0, 5) == Err("account")
+  example apply([100], "deposit", 1, 0, 5) == Err("account")
+  example apply([100], "deposit", -1, 0, 5) == Err("account")
+  example apply([100], "withdraw", 0, 0, 100) == Err("funds")
+  example apply([100], "withdraw", 0, 0, 99) == Ok([0])
+  example apply([300], "withdraw", 0, 0, 101) == Ok([197])
+  example apply([100, 5], "transfer", 0, 1, 40) == Ok([59, 45])
+  example apply([100, 5], "transfer", 0, 1, 99) == Ok([0, 104])
+  example apply([100, 5], "transfer", 0, 1, 100) == Err("funds")
+  example apply([100, 5], "transfer", 0, 0, 40) == Err("same")
+  example apply([100, 5], "transfer", 0, 2, 40) == Err("account")
+  example apply([100, 5], "transfer", 0, 2, 1) == Err("account")
+  example apply([100, 5], "transfer", 0, -1, 40) == Err("account")
+  example apply([100, 5], "transfer", 2, 1, 1) == Err("account")
+  example apply([100], "transfer", 3, 3, 5) == Err("account")
+  example apply([100, 5], "transfer", 0, 1, 0) == Err("amount")
+{
+  if amount <= 0 {
+    return Err("amount")
+  }
+  if kind != "deposit" && kind != "withdraw" && kind != "transfer" {
+    return Err("kind")
+  }
+  if src < 0 || src >= len(balances) {
+    return Err("account")
+  }
+  if kind == "transfer" && (dst < 0 || dst >= len(balances)) {
+    return Err("account")
+  }
+  if kind == "transfer" && src == dst {
+    return Err("same")
+  }
+  if kind == "deposit" {
+    return Ok(set(balances, src, balances[src] + amount))
+  }
+  let cost = amount + fee(amount)
+  if balances[src] < cost {
+    return Err("funds")
+  }
+  let debited = set(balances, src, balances[src] - cost)
+  if kind == "withdraw" {
+    return Ok(debited)
+  }
+  Ok(set(debited, dst, debited[dst] + amount))
+}
+
+/// One transaction in a batch. dst is ignored unless kind is "transfer".
+struct Tx {
+  kind: Str,
+  src: Int,
+  dst: Int,
+  amount: Int,
+}
+
+/// Result of a batch: the final balances, and the indices (into txs) of the transactions that were skipped.
+struct Batch {
+  balances: List[Int],
+  failed: List[Int],
+}
+
+/// A list of n zeros.
+fn zeros(n: Int) -> List[Int]
+  requires n >= 0
+  ensures len(result) == n
+  ensures forall i in range(0, n): result[i] == 0
+{
+  var out: List[Int] = []
+  var i = 0
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i && forall j in range(0, i): out[j] == 0
+    decreases n - i
+  {
+    out = push(out, 0)
+    i += 1
+  }
+  out
+}
+
+/// Would sending amount more from account src take it over the per-batch send limit of 500 cents?
+fn would_exceed(sent: List[Int], src: Int, amount: Int) -> Bool
+  ensures match get(sent, src) {
+    Some(s) => result == (s + amount > 500),
+    None => result,
+  }
+  example would_exceed([0, 0], 0, 500) == false
+  example would_exceed([1, 0], 0, 500) == true
+  example would_exceed([400, 0], 1, 100) == false
+  example would_exceed([0], 3, 1) == true
+{
+  match get(sent, src) {
+    Some(s) => s + amount > 500,
+    None => true,
+  }
+}
+
+/// Record that account src has sent amount more in this batch.
+fn add_sent(sent: List[Int], src: Int, amount: Int) -> List[Int]
+  ensures len(result) == len(sent)
+  ensures forall i in range(0, len(sent)): i == src || result[i] == sent[i]
+  ensures match get(sent, src) {
+    Some(s) => get(result, src) == Some(s + amount),
+    None => result == sent,
+  }
+  example add_sent([1, 2], 1, 5) == [1, 7]
+  example add_sent([1, 2], 5, 5) == [1, 2]
+{
+  match get(sent, src) {
+    Some(s) => set(sent, src, s + amount),
+    None => sent,
+  }
+}
+
+/// Apply txs in order. A transaction that apply rejects is skipped and its index recorded in failed.
+/// Across one batch each account may send at most 500 cents in total (withdrawals and transfers out, amounts
+/// only, not fees). A transaction that would take an account over the limit is skipped and recorded in failed.
+/// Skipped transactions do not count toward the limit.
+fn apply_all(balances: List[Nat], txs: List[Tx]) -> Batch
+  ensures len(result.balances) == len(balances)
+  ensures forall j in range(0, len(result.failed)): 0 <= result.failed[j] && result.failed[j] < len(txs)
+  example apply_all([100, 5], [Tx { kind: "deposit", src: 1, dst: 0, amount: 20 }]) == Batch { balances: [100, 25], failed: [] }
+  example apply_all([1000], [Tx { kind: "withdraw", src: 0, dst: 0, amount: 200 }, Tx { kind: "withdraw", src: 0, dst: 0, amount: 200 }, Tx { kind: "withdraw", src: 0, dst: 0, amount: 200 }]) == Batch { balances: [596], failed: [2] }
+  example apply_all([1000], [Tx { kind: "withdraw", src: 0, dst: 0, amount: 300 }, Tx { kind: "withdraw", src: 0, dst: 0, amount: 300 }, Tx { kind: "withdraw", src: 0, dst: 0, amount: 200 }]) == Batch { balances: [495], failed: [1] }
+  example apply_all([1000, 0], [Tx { kind: "transfer", src: 0, dst: 1, amount: 400 }, Tx { kind: "transfer", src: 0, dst: 1, amount: 101 }]) == Batch { balances: [596, 400], failed: [1] }
+  example apply_all([100], [Tx { kind: "withdraw", src: 0, dst: 0, amount: 2000 }, Tx { kind: "deposit", src: 0, dst: 0, amount: 5 }]) == Batch { balances: [105], failed: [0] }
+  example apply_all([100], [Tx { kind: "deposit", src: 0, dst: 0, amount: 600 }, Tx { kind: "withdraw", src: 0, dst: 0, amount: 500 }]) == Batch { balances: [195], failed: [] }
+  example apply_all([1000, 1000], [Tx { kind: "withdraw", src: 0, dst: 0, amount: 500 }, Tx { kind: "withdraw", src: 1, dst: 0, amount: 500 }]) == Batch { balances: [495, 495], failed: [] }
+  example apply_all([7], []) == Batch { balances: [7], failed: [] }
+{
+  var bal = balances
+  var sent = zeros(len(balances))
+  var failed: List[Int] = []
+  for k in range(0, len(txs)) invariant len(bal) == len(balances) && len(sent) == len(balances) &&
+    forall j in range(0, len(failed)): 0 <= failed[j] && failed[j] < len(txs) {
+    let tx = txs[k]
+    let sends = tx.kind == "withdraw" || tx.kind == "transfer"
+    let attempt = apply(bal, tx.kind, tx.src, tx.dst, tx.amount)
+    if is_err(attempt) || (sends && would_exceed(sent, tx.src, tx.amount)) {
+      failed = push(failed, k)
+    } else {
+      bal = unwrap_or(attempt, bal)
+      if sends {
+        sent = add_sent(sent, tx.src, tx.amount)
+      }
+    }
+  }
+  Batch { balances: bal, failed: failed }
+}

@@ -19,12 +19,23 @@ E = TypeVar("E")
 CHECKS = os.environ.get("VOW_CHECKS", "1") != "0"
 
 
+def _show(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_show(x) for x in v) + "]"
+    if isinstance(v, str):
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return repr(v)
+
+
 class VowContractError(AssertionError):
     """A contract or proof obligation failed at run time."""
 
     def __init__(self, kind: str, obligation: str, message: str, values: dict | None = None):
         self.kind, self.obligation, self.values = kind, obligation, values or {}
-        detail = f" with {self.values}" if self.values else ""
+        detail = (" with {" + ", ".join(f"{k}: {_show(v)}" for k, v in self.values.items()) + "}"
+                  if self.values else "")
         super().__init__(f"[{obligation}] {kind}: {message}{detail}")
 
 
@@ -110,77 +121,95 @@ def freeze(v: Any) -> Any:
     return v
 
 
-def contract(name: str, pre=(), post=(), params=(), ret=None, measure=None):
-    """Wrap a function with its contract.
+class Contract:
+    """A function's contract, checked inline by the generated code so each Vow call costs one Python frame:
 
-    pre/post: lists of (predicate, obligation id, text). params: list of (index, checker, text)
-    for refinement-typed parameters. ret: (checker, text) for a refinement-typed result.
-    measure: (fn(*args) -> int, obligation id) for recursive functions.
+        _tok = _c_f.enter((a, b)); a, b = _tok[0]
+        try:
+            ... return _c_f.exit(value, _tok) ...
+        finally:
+            _c_f.leave(_tok)
+
+    pre/post: lists of (predicate, obligation id, text). params: (index, checker, text) for refinement-typed
+    parameters. ret: (checker, text) for a refinement-typed result. measure: (fn(*args) -> int, obligation id,
+    key) for recursive functions; the key is shared by a group of mutually recursive functions.
     """
-    def deco(fn: Callable) -> Callable:
-        if not CHECKS:
-            @functools.wraps(fn)
-            def plain(*args):
-                global _depth
-                if _depth == 0:
-                    args = tuple(freeze(a) for a in args)
-                _depth += 1
-                try:
-                    return fn(*args)
-                finally:
-                    _depth -= 1
-            return plain
+    __slots__ = ("name", "pre", "post", "params", "ret", "measure", "argnames")
 
-        @functools.wraps(fn)
-        def wrapper(*args):
-            global _depth
-            if _depth == 0:   # called from Python: freeze its lists. Vow values are already frozen.
-                args = tuple(freeze(a) for a in args)
-            for idx, chk, text in params:
+    def __init__(self, name: str, pre=(), post=(), params=(), ret=None, measure=None, argnames=()):
+        self.name, self.pre, self.post, self.params = name, pre, post, params
+        self.ret, self.measure, self.argnames = ret, measure, argnames
+
+    def enter(self, args: tuple) -> list:
+        """Freeze arguments from Python, check the precondition and measure; returns the call's token
+        [args, measure stack or None, open]."""
+        global _depth
+        if _depth == 0:   # called from Python: freeze its lists. Vow values are already frozen.
+            args = tuple(freeze(a) for a in args)
+        stack = None
+        if CHECKS:
+            name = self.name
+            for idx, chk, text in self.params:
                 if not chk(args[idx]):
                     raise PreconditionError("refinement", f"{name}:param{idx}",
-                                            f"argument {text} breaks its type's refinement",
-                                            {"value": args[idx]})
-            for p, ob, text in pre:
+                                            f"argument {text} breaks its type's refinement", {"value": args[idx]})
+            for p, ob, text in self.pre:
                 if not p(*args):
                     raise PreconditionError("requires", ob, f"precondition of {name} failed: {text}",
-                                            _args_dict(fn, args))
-            stack = None
-            if measure is not None:
-                mfn, mob = measure[0], measure[1]
-                key = measure[2] if len(measure) > 2 else name
+                                            dict(zip(self.argnames, args)))
+            if self.measure is not None:
+                mfn, mob = self.measure[0], self.measure[1]
                 m = mfn(*args)
-                stack = _measures.setdefault(key, [])
+                stack = _measures.setdefault(self.measure[2] if len(self.measure) > 2 else name, [])
                 if stack and m < 0:
                     fail("decreases", mob, f"measure of {name} is negative at a recursive call", measure=m)
                 if stack and not m < stack[-1]:
                     fail("decreases", mob, f"measure of {name} did not decrease", before=stack[-1], after=m)
                 stack.append(m)
-            _depth += 1
-            try:
-                result = fn(*args)
-            finally:
-                _depth -= 1
-                if stack is not None:
-                    stack.pop()
-            if ret is not None and not ret[0](result):
-                fail("refinement", f"{name}:return", f"result breaks the refinement of {ret[1]}",
-                     result=result)
-            for p, ob, text in post:
-                if not p(*args, result):
-                    vals = _args_dict(fn, args)
-                    vals["result"] = result
-                    raise VowContractError("ensures", ob, f"{name} broke its promise: {text}", vals)
-            return result
+        _depth += 1
+        return [args, stack, True]
 
+    def leave(self, tok: list) -> None:
+        global _depth
+        if tok[2]:
+            tok[2] = False
+            _depth -= 1
+            if tok[1] is not None:
+                tok[1].pop()
+
+    def exit(self, result: Any, tok: list) -> Any:
+        """Leave the call, then check the result against the refinement and every ensures."""
+        self.leave(tok)
+        if CHECKS:
+            if self.ret is not None and not self.ret[0](result):
+                fail("refinement", f"{self.name}:return", f"result breaks the refinement of {self.ret[1]}",
+                     result=result)
+            args = tok[0]
+            for p, ob, text in self.post:
+                if not p(*args, result):
+                    vals = dict(zip(self.argnames, args))
+                    vals["result"] = result
+                    raise VowContractError("ensures", ob, f"{self.name} broke its promise: {text}", vals)
+        return result
+
+
+def contract(name: str, pre=(), post=(), params=(), ret=None, measure=None):
+    """Decorator form, used by modules generated before 0.2 (two Python frames per call)."""
+    def deco(fn: Callable) -> Callable:
+        c = Contract(name, pre, post, params, ret, measure,
+                     fn.__code__.co_varnames[: fn.__code__.co_argcount])
+
+        @functools.wraps(fn)
+        def wrapper(*args):
+            tok = c.enter(args)
+            try:
+                result = fn(*tok[0])
+            finally:
+                c.leave(tok)
+            return c.exit(result, tok)
         wrapper.__vow_contract__ = (pre, post)  # type: ignore[attr-defined]
         return wrapper
     return deco
-
-
-def _args_dict(fn: Callable, args: tuple) -> dict:
-    names = fn.__code__.co_varnames[: fn.__code__.co_argcount]
-    return dict(zip(names, args))
 
 
 def refine(value: Any, pred: Callable[[Any], bool], ob: str, tyname: str) -> Any:
@@ -460,8 +489,18 @@ def args() -> tuple: return tuple(sys.argv[1:])
 
 
 # Vow builtin name -> runtime attribute (names that clash with Python get a trailing _)
+def map_(xs, f): return tuple(f(x) for x in xs)
+def filter_(xs, f): return tuple(x for x in xs if f(x))
+def find(xs, f): return next((Some(x) for x in xs if f(x)), NONE)
+def fold(xs, init, f):
+    acc = init
+    for x in xs:
+        acc = f(acc, x)
+    return acc
+
+
 BUILTIN_ATTR = {n: (n + "_" if n in {"len", "range", "slice", "set", "sum", "sorted", "min", "max",
-                                     "abs", "pow", "round", "print"} else n)
+                                     "abs", "pow", "round", "print", "map", "filter"} else n)
                 for n in ["len", "range", "push", "slice", "get", "set", "insert", "remove", "has_key",
                           "keys", "values", "empty_map", "contains", "count", "index_of", "sum",
                           "product", "is_sorted", "sorted", "reverse", "is_permutation", "all_distinct",
@@ -469,4 +508,5 @@ BUILTIN_ATTR = {n: (n + "_" if n in {"len", "range", "slice", "set", "sum", "sor
                           "round", "sqrt", "parse_int", "parse_float", "chars", "split", "join", "trim",
                           "lower", "upper", "starts_with", "ends_with", "replace", "unwrap_or", "is_some",
                           "is_none", "is_ok", "is_err", "unreachable", "print", "eprint", "read_line",
-                          "read_file", "write_file", "random_int", "now_ms", "env_var", "args"]}
+                          "read_file", "write_file", "random_int", "now_ms", "env_var", "args", "map",
+                          "filter", "fold", "find"]}

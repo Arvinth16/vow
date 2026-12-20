@@ -1,0 +1,34 @@
+/// Account balances in cents, indexed by account number. See SPEC.md.
+/// Errors are Err("amount"), Err("kind"), Err("account"), Err("funds"), checked in that order.
+fn apply(balances: List[Nat], kind: Str, src: Int, dst: Int, amount: Int) -> Result[List[Nat], Str]
+  ensures amount <= 0 ==> result == Err("amount")
+  ensures amount > 0 && kind != "deposit" && kind != "withdraw" ==> result == Err("kind")
+  ensures is_ok(result) ==> len(unwrap_or(result, balances)) == len(balances)
+  ensures is_ok(result) ==> forall i in range(0, len(balances)):
+    i == src || unwrap_or(result, balances)[i] == balances[i]
+  ensures is_ok(result) && kind == "deposit" ==> unwrap_or(result, balances)[src] == balances[src] + amount
+  ensures is_ok(result) && kind == "withdraw" ==> unwrap_or(result, balances)[src] == balances[src] - amount
+  example apply([100, 5], "deposit", 1, 0, 20) == Ok([100, 25])
+  example apply([100, 5], "withdraw", 0, 0, 40) == Ok([60, 5])
+  example apply([100], "withdraw", 0, 0, 0) == Err("amount")
+  example apply([100], "refund", 0, 0, 5) == Err("kind")
+  example apply([100], "deposit", 3, 0, 5) == Err("account")
+  example apply([100], "withdraw", 0, 0, 101) == Err("funds")
+{
+  if amount <= 0 {
+    return Err("amount")
+  }
+  if kind != "deposit" && kind != "withdraw" {
+    return Err("kind")
+  }
+  if src < 0 || src >= len(balances) {
+    return Err("account")
+  }
+  if kind == "deposit" {
+    return Ok(set(balances, src, balances[src] + amount))
+  }
+  if balances[src] < amount {
+    return Err("funds")
+  }
+  Ok(set(balances, src, balances[src] - amount))
+}

@@ -105,6 +105,16 @@ class Parser:
             return self.const_decl()
         if t.is_kw("test"):
             return self.test_decl()
+        if t.is_kw("use"):
+            self.advance()
+            path = [self.ident("a module name").text]
+            while self.tok.is_op("::"):
+                self.advance()
+                path.append(self.ident("a module name").text)
+            if self.tok.is_op("{") or self.tok.is_op("."):
+                raise self.error("`use` imports a whole module", f"write `use {'::'.join(path)}`; every item "
+                                 "of the module becomes visible")
+            return A.Use(path, t.span)
         if t.kind == "ident" and t.text in FOREIGN:
             raise self.error(f"`{t.text}` is not Vow", f"write {FOREIGN[t.text]}")
         raise self.error(f"expected an item (fn, struct, enum, type, const, extern, test), "
@@ -125,6 +135,19 @@ class Parser:
     def fn_decl(self, extern: bool = False) -> A.FnDecl:
         start = self.expect_kw("fn")
         name = self.ident("a function name")
+        tparams: list[str] = []
+        if self.tok.is_op("["):
+            self.advance()
+            while not self.tok.is_op("]"):
+                tp = self.ident("a type parameter")
+                if not tp.text[:1].isupper():
+                    raise self.error("type parameters start with a capital letter", "write `[T]`", tp)
+                tparams.append(tp.text)
+                if not self.tok.is_op("]"):
+                    self.expect_op(",")
+            self.advance()
+        elif self.tok.is_op("<"):
+            raise self.error("type parameters use square brackets", f"write `fn {name.text}[T](...)`")
         params = self.params()
         if not self.tok.is_op("->"):
             raise self.error("expected `->` and a return type",
@@ -132,7 +155,7 @@ class Parser:
         self.advance()
         ret = self.type_ref()
         fn = A.FnDecl(name.text, params, ret, [], [], [], None, False, [], None, None,
-                      start.span, start.doc)
+                      start.span, start.doc, tparams)
         while True:
             t = self.tok
             if t.is_kw("requires"):
@@ -223,6 +246,18 @@ class Parser:
         return A.TestDecl(name.value, self.block(), start.span)  # type: ignore[arg-type]
 
     def type_ref(self) -> A.TypeRef:
+        if self.tok.is_kw("fn"):     # function type: fn(Int, Str) -> Bool
+            start = self.advance()
+            self.expect_op("(", "a function type is written `fn(Int) -> Bool`")
+            args: list[A.TypeRef] = []
+            while not self.tok.is_op(")"):
+                args.append(self.type_ref())
+                if not self.tok.is_op(")"):
+                    self.expect_op(",")
+            self.advance()
+            self.expect_op("->", "a function type states its result: `fn(Int) -> Bool`")
+            args.append(self.type_ref())
+            return A.TypeRef("Fn", args, start.span)
         t = self.ident("a type")
         args: list[A.TypeRef] = []
         if self.tok.is_op("[") and not self.tok.nl_before:
@@ -439,6 +474,15 @@ class Parser:
             return A.ListLit(items, t.span)
         if t.is_op("{"):
             return A.BlockExpr(self.block(), t.span)
+        if t.is_kw("fn"):
+            self.advance()
+            if self.tok.kind == "ident":
+                raise self.error("named functions are declared at the top level",
+                                 "a function value is written `fn(x: Int) -> Int { x + 1 }`")
+            params = self.params()
+            self.expect_op("->", "a function value states its result type: `fn(x: Int) -> Int { ... }`")
+            ret = self.type_ref()
+            return A.Lambda(params, ret, self.block(), t.span)
         if t.is_kw("if"):
             return self.if_expr()
         if t.is_kw("match"):

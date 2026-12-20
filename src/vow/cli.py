@@ -82,8 +82,12 @@ def cmd_test(args) -> int:
 
 def cmd_audit(args) -> int:
     from .audit import audit_all
-    from .parser import parse
-    prog = parse(Path(args.file).read_text(encoding="utf-8"), args.file)
+    from .pipeline import parse_program
+    prog, diags = parse_program(Path(args.file).read_text(encoding="utf-8"), args.file)
+    if prog is None:
+        for d in diags:
+            print(d.human(args.file), file=sys.stderr)
+        return 1
     reps = audit_all(prog, args.examples)
     if args.json:
         print(json.dumps([r.to_dict() for r in reps], indent=2))
@@ -177,6 +181,28 @@ def cmd_reference(args) -> int:
     return 0
 
 
+def cmd_port(args) -> int:
+    from .port_audit import contracted, load, lock_changes, lock_data, lock_path, port, render
+    path = Path(args.file)
+    if path.suffix != ".py":
+        print("vow port checks Python files that use `from vow.port import contract`", file=sys.stderr)
+        return 2
+    if args.lock:
+        specs = [s for s, _ in contracted(load(path))]
+        changes = lock_changes(path, specs)
+        if changes and not args.accept_weakening:
+            for c in changes:
+                print(f"refusing to re-lock: {c}", file=sys.stderr)
+            print("a human must approve weaker contracts with --accept-weakening", file=sys.stderr)
+            return 1
+        lock_path(path).write_text(json.dumps(lock_data(specs), indent=2) + "\n", encoding="utf-8")
+        print(f"locked {len(specs)} contract(s) in {lock_path(path)}")
+        return 0
+    rec = port(path, args.examples, audit=not args.no_audit, strict=args.strict, timeout_s=args.timeout)
+    print(json.dumps(rec, indent=2) if args.json else render(rec))
+    return 1 if rec["verdict"] == "FAIL" else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vow", description="Vow: a contract-first language for AI agents.")
     ap.add_argument("--version", action="version", version=f"vow {__version__}")
@@ -206,6 +232,12 @@ def main(argv: list[str] | None = None) -> int:
     lk = add("lock", cmd_lock, "freeze contracts; verify then flags weakened contracts")
     lk.add_argument("--accept-weakening", action="store_true",
                     help="re-lock even though contracts got weaker (human sign-off only)")
+    pt = add("port", cmd_port, "test and mutation-audit @contract functions in a Python file", examples=True)
+    pt.add_argument("--strict", action="store_true", help="surviving mutants and untested functions fail")
+    pt.add_argument("--no-audit", action="store_true", help="skip the mutation audit")
+    pt.add_argument("--timeout", type=float, default=20.0, help="seconds of property testing per function")
+    pt.add_argument("--lock", action="store_true", help="freeze the contracts; later runs flag weakening")
+    pt.add_argument("--accept-weakening", action="store_true", help="with --lock: human sign-off only")
     e = add("explain", cmd_explain, "explain a diagnostic code (or `all`)", file=False)
     e.add_argument("code")
     add("reference", cmd_reference, "print the language reference", file=False)

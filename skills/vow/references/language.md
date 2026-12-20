@@ -60,7 +60,7 @@ fn main() -> Unit
 - Every function states its return type: `fn f(x: Int) -> Int`. Use `-> Unit` for none.
 - Blocks are expressions: the last line of a block is its value. `if` and `match` are expressions.
 - Names are never shadowed: a name means one thing in a function.
-- Spellings from other languages are errors with a fix: `and`/`or`/`not` (use `&&`, `||`, `!`), `null`/`nil` (use `None`), `elif` (use `else if`), `x.f()` methods (use `f(x)`), `xs[a:b]` (use `slice(xs, a, b)`), tuples (use a struct), `T<U>` generics (use `T[U]`).
+- Spellings from other languages are errors with a fix: `and`/`or`/`not` (use `&&`, `||`, `!`), `null`/`nil` (use `None`), `elif` (use `else if`), `x.f()` methods (use `f(x)`), `xs[a:b]` (use `slice(xs, a, b)`), tuples (use a struct), `T<U>` generics (use `T[U]`), `import` (use `use`), `lambda` (use `fn(x: T) -> U { ... }`).
 
 ## Types
 
@@ -76,6 +76,7 @@ fn main() -> Unit
 | `Map[K, V]` | `empty_map()`, immutable | `dict` |
 | `Option[T]` | `Some(x)`, `None` | `Some(x)`, `NONE` |
 | `Result[T, E]` | `Ok(x)`, `Err(e)` | `Ok(x)`, `Err(e)` |
+| `fn(A, B) -> R` | a pure function value | a Python callable |
 
 There are no implicit conversions: `to_float(i)`, `to_str(x)`, `floor(f)`. All values are immutable; "changing" a list or struct builds a new one (`push`, `set`, `insert`, or a new struct literal).
 
@@ -84,6 +85,10 @@ There are no implicit conversions: `to_float(i)`, `to_str(x)`, `floor(f)`. All v
 **Structs**: `struct Point { x: Int, y: Int }` with optional `invariant self.x <= self.y` lines after the closing brace. Build with `Point { x: 1, y: 2 }` (every field, no defaults); read with `p.x`. Construction checks field refinements and invariants, also when Python code builds one.
 
 **Enums**: `enum Shape { Circle(r: Int), Square(side: Int), Empty }`. Build with `Shape.Circle(3)` and `Shape.Empty`. Variants are always qualified, in patterns too.
+
+**Generic functions** take type parameters in square brackets: `fn first[T](xs: List[T]) -> Option[T]`. Inside the body `T` is opaque: values of type `T` can be stored, passed on and compared with `==`, nothing else, so a generic function is proved once for every element type. Callers don't write the type; it is inferred at each call. Structs and enums are not generic.
+
+**Function values.** `fn(x: Int) -> Int { x * k }` is a closure; a named pure function can be passed too (`map(xs, double)`). A function value is pure: it can't perform effects, can't `return`, `break` or use `?` outside its own body, and can only capture `let` bindings, so it gives the same answer whenever it is called. Function values can't be compared. Inside the prover a call through a function value is an uninterpreted function of its arguments (equal arguments give equal results, nothing else is assumed), and the body of a closure is checked at run time and by tests, not proved. Property tests generate function arguments (constants, identity, `x + k`, `x * k`, `x > k`, `x % m == 0`).
 
 ## Functions and contracts
 
@@ -105,6 +110,11 @@ fn name(a: T, b: U) -> R
 - Implication: `a ==> b`. Quantifiers: `forall i in range(0, len(xs)): xs[i] >= 0`, `exists x in xs: x == 0`. Wrap a quantifier in parentheses when more follows it.
 - Recursion needs `decreases`. Functions that call each other (a recursive-descent parser, `is_even`/`is_odd`) each need a `decreases`, and every call inside the cycle must make the callee's measure smaller than the caller's (for example the remaining input length). Without measures, mark them `partial`.
 - `extern fn sqrt2(x: Float) -> Float requires x >= 0.0 ensures result >= 0.0 = "math.sqrt"` calls Python. Its contract is trusted, not proved; it is still checked at run time.
+- Each `requires` clause must itself be well defined (an index or divisor in it is a proof obligation), assuming the clauses before it.
+
+## Modules
+
+`use geo::shapes` at the top of a file brings in every item of `geo/shapes.vow`, looked up next to the file and then in each folder above it up to the project root (the folder with `.git`). Imported functions are trusted by their contracts: `vow verify main.vow` proves, tests and audits only main.vow's own functions, and calls into a module are checked against the module's `requires` and use its `ensures`. Verify each module file on its own. Two items with the same name are an error; a module that `use`s itself through others is a cycle error.
 
 ## Statements
 
@@ -140,7 +150,7 @@ Operators by precedence, low to high: `==>`, `||`, `&&`, comparisons (`== != < <
 
 ## Builtins
 
-Pure: `len`, `range(lo, hi)`, `push(xs, v)`, `slice(xs, lo, hi)` (requires `0 <= lo <= hi <= len`), `get(xs, i)`, `set(xs, i, v)` (requires bounds), `contains`, `count`, `index_of`, `sum`, `product`, `is_sorted`, `sorted`, `reverse`, `is_permutation`, `all_distinct`, `min`, `max`, `min_of`, `max_of`, `abs`, `pow(b, e)` (requires `e >= 0`), `to_str`, `to_float`, `floor`, `round`, `sqrt` (requires `x >= 0.0`), `parse_int`, `parse_float`, `chars`, `split(s, sep)` (requires `sep != ""`), `join`, `trim`, `lower`, `upper`, `starts_with`, `ends_with`, `replace`, `unwrap_or`, `is_some`, `is_none`, `is_ok`, `is_err`, `empty_map`, `insert`, `remove`, `has_key`, `keys`, `values`.
+Pure: `map(xs, f)`, `filter(xs, f)`, `fold(xs, init, f)`, `find(xs, f)` (an Option), `len`, `range(lo, hi)`, `push(xs, v)`, `slice(xs, lo, hi)` (requires `0 <= lo <= hi <= len`), `get(xs, i)`, `set(xs, i, v)` (requires bounds), `contains`, `count`, `index_of`, `sum`, `product`, `is_sorted`, `sorted`, `reverse`, `is_permutation`, `all_distinct`, `min`, `max`, `min_of`, `max_of`, `abs`, `pow(b, e)` (requires `e >= 0`), `to_str`, `to_float`, `floor`, `round`, `sqrt` (requires `x >= 0.0`), `parse_int`, `parse_float`, `chars`, `split(s, sep)` (requires `sep != ""`), `join`, `trim`, `lower`, `upper`, `starts_with`, `ends_with`, `replace`, `unwrap_or`, `is_some`, `is_none`, `is_ok`, `is_err`, `empty_map`, `insert`, `remove`, `has_key`, `keys`, `values`.
 
 Effects: `print`, `eprint`, `read_line` (io); `read_file`, `write_file` (fs); `random_int` (rand); `now_ms` (time); `env_var`, `args` (env). A function that calls one must list the effect, and so must its callers. Contracts and examples can't use effects.
 
@@ -161,6 +171,21 @@ Effects: `print`, `eprint`, `read_line` (io); `read_file`, `write_file` (fs); `r
 | `vow build F` | writes Python (`--standalone` inlines the runtime). Python callers may pass lists; they arrive as tuples. |
 | `vow run F` | runs `main` |
 | `vow explain CODE` | explains a diagnostic code (`all` lists them) |
+| `vow port F.py` | Python files: property-tests and mutation-audits every `@contract` function (see below); `--lock` freezes the contracts |
+
+Proof results are deterministic: z3 gets a fixed budget of solver steps, not seconds, so a verdict is the same on any machine and under any load.
+
+## Contracts on existing Python (`vow port`)
+
+```python
+from vow.port import contract
+
+@contract(requires=["len(xs) > 0"], ensures=["min(xs) <= result <= max(xs)"], examples=["mean([2, 4]) == 3"])
+def mean(xs: list[int]) -> float:
+    return sum(xs) / len(xs)
+```
+
+Clauses are Python expressions over the parameters (`result` in `ensures`), checked on every call (`VOW_CHECKS=0` turns them off). `vow port F.py` generates inputs from the type annotations (int, float, str, bool, list, tuple, dict, set, Optional, Literal, dataclasses), runs the examples, and plants bugs in each body: a `survivor` is a planted bug the contract does not catch. Python is tested, not proved; write the logic in Vow to get proofs. Survivors can be equivalent mutants, which `vow port` can't detect without a prover, so judge each one.
 
 ## Reading a receipt
 

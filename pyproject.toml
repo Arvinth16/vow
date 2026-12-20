@@ -1,16 +1,38 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "vow-lang"
-version = "0.1.3"
+version = "0.2.0"
 description = "Vow: a contract-first programming language for AI agents. Every function makes promises; the compiler proves, tests and mutation-audits them."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "The Vow Authors" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = ["z3-solver>=4.12", "hypothesis>=6.100"]
 keywords = ["ai-agents", "formal-verification", "design-by-contract", "programming-language", "claude-code", "z3"]
+
+[project.urls]
+Homepage = "https://github.com/Arvinth16/vow"
+Documentation = "https://github.com/Arvinth16/vow/blob/main/docs/REFERENCE.md"
+Issues = "https://github.com/Arvinth16/vow/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

@@ -57,6 +57,9 @@ def expr(e: A.Expr, parent: int = 0) -> str:
         return f"({s})" if parent > 0 else s
     if isinstance(e, A.BlockExpr):
         return block_inline(e.block)
+    if isinstance(e, A.Lambda):
+        ps = ", ".join(f"{p.name}: {p.type}" for p in e.params)
+        return f"fn({ps}) -> {e.ret} {block_inline(e.body)}"
     return f"<{type(e).__name__}>"
 
 

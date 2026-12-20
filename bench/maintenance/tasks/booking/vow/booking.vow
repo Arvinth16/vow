@@ -1,0 +1,63 @@
+/// A calendar of half-open bookings [start, end) sorted by start. See SPEC.md.
+/// Errors are Err("range") and Err("overlap"), checked in that order.
+struct Booking {
+  start: Int,
+  end: Int,
+}
+
+/// True if [s1, e1) and [s2, e2) share a minute.
+fn overlaps(s1: Int, e1: Int, s2: Int, e2: Int) -> Bool
+  ensures result == (s1 < e2 && s2 < e1)
+{
+  s1 < e2 && s2 < e1
+}
+
+fn book(cal: List[Booking], start: Int, end: Int) -> Result[List[Booking], Str]
+  ensures (start >= end || start < 0) ==> result == Err("range")
+  ensures is_ok(result) ==> len(unwrap_or(result, cal)) == len(cal) + 1
+  ensures is_ok(result) ==> forall i in range(0, len(cal)):
+    !overlaps(cal[i].start, cal[i].end, start, end)
+  example book([], 5, 5) == Err("range")
+  example book([], -1, 5) == Err("range")
+  example book([Booking { start: 0, end: 10 }], 5, 15) == Err("overlap")
+  example book([Booking { start: 0, end: 10 }], 10, 20) == Ok([Booking { start: 0, end: 10 }, Booking { start: 10, end: 20 }])
+  example book([Booking { start: 100, end: 200 }], 0, 50) == Ok([Booking { start: 0, end: 50 }, Booking { start: 100, end: 200 }])
+{
+  if start >= end || start < 0 {
+    return Err("range")
+  }
+  var i = 0
+  while i < len(cal)
+    invariant 0 <= i && i <= len(cal)
+    invariant forall j in range(0, i): !overlaps(cal[j].start, cal[j].end, start, end)
+    decreases len(cal) - i
+  {
+    if overlaps(cal[i].start, cal[i].end, start, end) {
+      return Err("overlap")
+    }
+    i += 1
+  }
+  Ok(insert_sorted(cal, Booking { start: start, end: end }))
+}
+
+/// cal with b inserted before the first booking that starts later than b.
+fn insert_sorted(cal: List[Booking], b: Booking) -> List[Booking]
+  ensures len(result) == len(cal) + 1
+{
+  var out: List[Booking] = []
+  var placed = false
+  var i = 0
+  while i < len(cal)
+    invariant 0 <= i && i <= len(cal)
+    invariant len(out) == i + (if placed { 1 } else { 0 })
+    decreases len(cal) - i
+  {
+    if !placed && b.start < cal[i].start {
+      out = push(out, b)
+      placed = true
+    }
+    out = push(out, cal[i])
+    i += 1
+  }
+  if placed { out } else { push(out, b) }
+}

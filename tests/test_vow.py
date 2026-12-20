@@ -140,7 +140,7 @@ def test_property_tests_find_and_shrink_a_bug():
     c = compile_source(BUGGY)
     rep = property_tests(c.result, load_module(c.python))[0]
     assert rep.status == "fail"
-    assert rep.failure["kind"] == "div" and rep.failure["input"] == {"xs": "()"}
+    assert rep.failure["kind"] == "div" and rep.failure["input"] == {"xs": "[]"}
 
 
 def test_prover_refutes_with_counterexample_and_proves_binary_search():

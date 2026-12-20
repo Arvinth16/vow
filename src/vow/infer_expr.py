@@ -92,6 +92,9 @@ def infer_expr(c: "Checker", e: A.Expr, expected: Optional[T]) -> T:
         return c.infer_block(e.block, expected)
     if isinstance(e, A.StructLit):
         return struct_lit(c, e)
+    if isinstance(e, A.Lambda):
+        from .infer_fn import lambda_
+        return lambda_(c, e)
     if isinstance(e, A.Quant):
         dt = c.infer(e.domain, None)
         el = fresh("E")
@@ -123,7 +126,7 @@ def join(c: "Checker", a: T, b: T, span: A.Span, what: str) -> T:
 
 
 def name(c: "Checker", e: A.Name) -> T:
-    v = c.lookup(e.id)
+    v = c.lookup_use(e.id, e.span)
     if v is not None:
         return v.ty
     if e.id in c.consts:
@@ -134,9 +137,12 @@ def name(c: "Checker", e: A.Name) -> T:
     if e.id == "result":
         c.err("V002", e.span, "`result` is only defined inside `ensures`")
         return fresh()
-    if e.id in c.fns or builtin_overloads(e.id) is not None:
-        c.err("V017", e.span, f"`{e.id}` is a function; functions are not values in Vow",
-              f"call it: `{e.id}(...)`")
+    if e.id in c.fns:
+        from .infer_fn import fn_ref
+        return fn_ref(c, e)
+    if builtin_overloads(e.id) is not None:
+        c.err("V017", e.span, f"`{e.id}` is a builtin; builtins cannot be passed as values",
+              f"wrap it: `fn(x: Int) -> Int {{ {e.id}(x) }}`")
         return fresh()
     if e.id in c.enums:
         c.err("V003", e.span, f"`{e.id}` is an enum type, not a value", f"pick a variant: `{e.id}.Variant`")
@@ -196,9 +202,11 @@ def call(c: "Checker", e: A.Call, expected: Optional[T]) -> T:
     if fname in c.structs:
         c.err("V017", e.span, f"structs are built with braces", f"write `{fname} {{ field: value, ... }}`")
         return Ty(fname)
-    if c.lookup(fname) is not None:
-        c.err("V017", e.span, f"`{fname}` is a variable, not a function")
-        return fresh()
+    var = c.lookup_use(fname, f.span)
+    if var is not None:
+        from .infer_fn import value_call
+        c.types[id(f)] = var.ty
+        return value_call(c, e, var.ty)
     if fname in c.fns:
         return user_call(c, e, c.fns[fname], expected)
     overloads = builtin_overloads(fname)
@@ -234,14 +242,19 @@ def user_call(c: "Checker", e: A.Call, fn: A.FnDecl, expected: Optional[T]) -> T
     if len(e.args) != len(fn.params):
         c.err("V004", e.span, f"`{fn.name}` takes {len(fn.params)} argument(s), got {len(e.args)}",
               f"signature: {fn.name}({', '.join(f'{p.name}: {p.type}' for p in fn.params)})")
-    for a, p in zip(e.args, fn.params):
-        pt = c.resolve_ref(p.type)
+    from .infer_fn import instantiate, type_env
+    with type_env(c, instantiate(c, fn)):
+        ptys = [c.resolve_ref(p.type) for p in fn.params]
+        ret = c.resolve_ref(fn.ret)
+    if expected is not None and fn.tparams:
+        c.unify(ret, expected)      # lets `let x: List[Int] = empty[Int]()`-style uses pick the type
+    for a, p, pt in zip(e.args, fn.params, ptys):
         c.coerce(a, c.infer(a, pt), pt, f"argument `{p.name}` of `{fn.name}`")
     for a in e.args[len(fn.params):]:
         c.infer(a, None)
     for r in fn.requires:
         c.oblige("requires", e, e.span, f"precondition of `{fn.name}`: `{show(r)}`").node = e
-    return c.resolve_ref(fn.ret)
+    return ret
 
 
 def builtin_call(c: "Checker", e: A.Call, fname: str, overloads, expected: Optional[T]) -> T:
@@ -321,6 +334,9 @@ def binary(c: "Checker", e: A.Binary) -> T:
     lt = c.infer(e.left, None)
     rt = c.infer(e.right, lt)
     if op in COMPARE:
+        if isinstance(c.sub.resolve(lt), Ty) and c.sub.resolve(lt).name == "Fn":
+            c.err("V003", e.span, "function values cannot be compared")
+            return BOOL
         if not c.unify(lt, rt):
             c.err("V003", e.span, f"cannot compare `{c.show_ty(lt)}` with `{c.show_ty(rt)}`",
                   c.conversion_hint(rt, lt))
@@ -346,6 +362,9 @@ def binary(c: "Checker", e: A.Binary) -> T:
 
 def try_(c: "Checker", e: A.Try) -> T:
     t = c.sub.resolve(c.infer(e.expr, None))
+    from .infer_fn import in_lambda_error
+    if in_lambda_error(c, "?", e.span):
+        return fresh()
     fn = c.ctx.fn
     if fn is None or c.ctx.mode != "body":
         c.err("V012", e.span, "`?` is only allowed in a function body")

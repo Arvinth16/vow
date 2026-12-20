@@ -1,0 +1,147 @@
+/// A calendar of half-open bookings [start, end) sorted by start. See SPEC.md.
+/// Errors are Err("range"), Err("long"), Err("overlap"), Err("full") and (cancel) Err("missing").
+struct Booking {
+  start: Int,
+  end: Int,
+}
+
+/// True if [s1, e1) and [s2, e2) overlap or are less than 10 minutes apart.
+fn overlaps(s1: Int, e1: Int, s2: Int, e2: Int) -> Bool
+  ensures result == (s1 < e2 + 10 && s2 < e1 + 10)
+  example overlaps(0, 10, 19, 30) == true
+  example overlaps(0, 10, 20, 30) == false
+  example overlaps(20, 30, 0, 10) == false
+  example overlaps(21, 30, 0, 10) == false
+  example overlaps(19, 30, 0, 10) == true
+{
+  s1 < e2 + 10 && s2 < e1 + 10
+}
+
+/// Number of bookings in cal that start on the given day (start / 1440).
+fn day_count(cal: List[Booking], day: Int) -> Int
+  ensures result >= 0 && result <= len(cal)
+  example day_count([], 0) == 0
+  example day_count([Booking { start: 1439, end: 1440 }, Booking { start: 1440, end: 1450 }, Booking { start: 1500, end: 1510 }], 1) == 2
+  example day_count([Booking { start: 1439, end: 1440 }, Booking { start: 1440, end: 1450 }], 0) == 1
+{
+  var n = 0
+  var i = 0
+  while i < len(cal)
+    invariant 0 <= i && i <= len(cal)
+    invariant 0 <= n && n <= i
+    decreases len(cal) - i
+  {
+    if cal[i].start / 1440 == day {
+      n += 1
+    }
+    i += 1
+  }
+  n
+}
+
+fn book(cal: List[Booking], start: Int, end: Int) -> Result[List[Booking], Str]
+  ensures (start >= end || start < 0) ==> result == Err("range")
+  ensures (start < end && start >= 0 && end - start > 1440) ==> result == Err("long")
+  ensures is_ok(result) ==> end - start <= 1440
+  ensures is_ok(result) ==> day_count(cal, start / 1440) < 8
+  ensures is_ok(result) ==> len(unwrap_or(result, cal)) == len(cal) + 1
+  ensures is_ok(result) ==> forall i in range(0, len(cal)):
+    !overlaps(cal[i].start, cal[i].end, start, end)
+  example book([], 5, 5) == Err("range")
+  example book([], -1, 5) == Err("range")
+  example book([Booking { start: 0, end: 10 }], 5, 15) == Err("overlap")
+  example book([Booking { start: 0, end: 10 }], 10, 20) == Err("overlap")
+  example book([Booking { start: 0, end: 10 }], 19, 30) == Err("overlap")
+  example book([Booking { start: 0, end: 10 }], 20, 30) == Ok([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }])
+  example book([Booking { start: 100, end: 200 }], 91, 95) == Err("overlap")
+  example book([Booking { start: 100, end: 200 }], 0, 90) == Ok([Booking { start: 0, end: 90 }, Booking { start: 100, end: 200 }])
+  example book([Booking { start: 100, end: 200 }], 0, 91) == Err("overlap")
+  example book([], 0, 1440) == Ok([Booking { start: 0, end: 1440 }])
+  example book([], 0, 1441) == Err("long")
+  example book([], 5, 5000) == Err("long")
+  example book([Booking { start: 0, end: 10 }], 5, 5000) == Err("long")
+  example book([], 1441, 1440) == Err("range")
+  example book([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }], 160, 170) == Err("full")
+  example book([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }], 145, 170) == Err("overlap")
+  example book([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }], 140, 150) == Ok([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }])
+  example book([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }], 1440, 1450) == Ok([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }, Booking { start: 1440, end: 1450 }])
+  example book([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }], 1400, 1500) == Err("full")
+  example book([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }, Booking { start: 60, end: 70 }, Booking { start: 80, end: 90 }, Booking { start: 100, end: 110 }, Booking { start: 120, end: 130 }, Booking { start: 140, end: 150 }], 1439, 1440) == Err("full")
+  example book([Booking { start: 100, end: 200 }], 0, 50) == Ok([Booking { start: 0, end: 50 }, Booking { start: 100, end: 200 }])
+{
+  if start >= end || start < 0 {
+    return Err("range")
+  }
+  if end - start > 1440 {
+    return Err("long")
+  }
+  var i = 0
+  while i < len(cal)
+    invariant 0 <= i && i <= len(cal)
+    invariant forall j in range(0, i): !overlaps(cal[j].start, cal[j].end, start, end)
+    decreases len(cal) - i
+  {
+    if overlaps(cal[i].start, cal[i].end, start, end) {
+      return Err("overlap")
+    }
+    i += 1
+  }
+  if day_count(cal, start / 1440) >= 8 {
+    return Err("full")
+  }
+  Ok(insert_sorted(cal, Booking { start: start, end: end }))
+}
+
+/// cal with b inserted before the first booking that starts later than b.
+fn insert_sorted(cal: List[Booking], b: Booking) -> List[Booking]
+  ensures len(result) == len(cal) + 1
+  example insert_sorted([], Booking { start: 5, end: 6 }) == [Booking { start: 5, end: 6 }]
+  example insert_sorted([Booking { start: 5, end: 6 }], Booking { start: 5, end: 9 }) == [Booking { start: 5, end: 6 }, Booking { start: 5, end: 9 }]
+  example insert_sorted([Booking { start: 1, end: 2 }, Booking { start: 9, end: 10 }], Booking { start: 5, end: 6 }) == [Booking { start: 1, end: 2 }, Booking { start: 5, end: 6 }, Booking { start: 9, end: 10 }]
+{
+  var out: List[Booking] = []
+  var placed = false
+  var i = 0
+  while i < len(cal)
+    invariant 0 <= i && i <= len(cal)
+    invariant len(out) == i + (if placed { 1 } else { 0 })
+    decreases len(cal) - i
+  {
+    if !placed && b.start < cal[i].start {
+      out = push(out, b)
+      placed = true
+    }
+    out = push(out, cal[i])
+    i += 1
+  }
+  if placed { out } else { push(out, b) }
+}
+
+/// Remove the booking that starts at `start`; Err("missing") if none does.
+fn cancel(cal: List[Booking], start: Int) -> Result[List[Booking], Str]
+  ensures is_ok(result) ==> len(unwrap_or(result, cal)) == len(cal) - 1
+  ensures is_err(result) ==> result == Err("missing")
+  ensures is_err(result) ==> forall i in range(0, len(cal)): cal[i].start != start
+  example cancel([], 5) == Err("missing")
+  example cancel([Booking { start: 0, end: 10 }], 5) == Err("missing")
+  example cancel([Booking { start: 0, end: 10 }], 0) == Ok([])
+  example cancel([Booking { start: 0, end: 10 }, Booking { start: 20, end: 30 }, Booking { start: 40, end: 50 }], 20) == Ok([Booking { start: 0, end: 10 }, Booking { start: 40, end: 50 }])
+{
+  var out: List[Booking] = []
+  var found = false
+  var i = 0
+  while i < len(cal)
+    invariant 0 <= i && i <= len(cal)
+    invariant len(out) == i - (if found { 1 } else { 0 })
+    invariant !found ==> forall j in range(0, i): cal[j].start != start
+    decreases len(cal) - i
+  {
+    if !found && cal[i].start == start {
+      found = true
+    } else {
+      out = push(out, cal[i])
+    }
+    i += 1
+  }
+  if found { Ok(out) } else { Err("missing") }
+}

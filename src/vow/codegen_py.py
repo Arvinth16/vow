@@ -42,6 +42,10 @@ class Gen:
         self.standalone = standalone_runtime
         self.fn: Optional[A.FnDecl] = None
         self.loop_epilogues: list = []   # emitters run before `continue` (invariants, measure)
+        self.exit_via: Optional[str] = None   # contract object whose exit() every return goes through
+
+    def ret(self, code: str) -> str:
+        return f"return {self.exit_via}.exit({code}, _vtok)" if self.exit_via else f"return {code}"
 
     # ------------------------------------------------------------ emit helpers
     def emit(self, s: str) -> None:
@@ -82,7 +86,11 @@ class Gen:
             return f"dict[{self.hint(t.args[0])}, {self.hint(t.args[1])}]"
         if t.name in ("Option", "Result"):
             return f"{t.name}[{', '.join(self.hint(a) for a in t.args)}]"
-        return t.name
+        if t.name == "Fn":
+            return "Callable"
+        if t.name in self.r.structs or t.name in self.r.enums or t.name in self.r.refinements:
+            return t.name
+        return "object"     # a type parameter
 
     def ref_ty(self, tr: A.TypeRef) -> T:
         if tr.name in ("Int", "Float", "Bool", "Str", "Unit", "Nat"):
@@ -168,7 +176,7 @@ class Gen:
                 self.emit(f"{py_name(it.name)} = {self.expr(it.value)}")
                 self.emit("")
         self.meta()
-        if "main" in self.r.fns:
+        if "main" in self.r.fns and not self.r.fns["main"].module:
             ret = self.r.fns["main"].ret.name
             self.emit("")
             self.emit('if __name__ == "__main__":')
@@ -282,12 +290,14 @@ class Gen:
             self.contract_fn(mname, params, fn.decreases)
             key = "+".join(sorted(self.r.scc_of.get(fn.name, frozenset([fn.name]))))
             measure = f"({mname}, {f'{fn.name}:decreases'!r}, {key!r})"
-        self.emit(f"@_rt.contract({fn.name!r},")
-        self.emit(f"              pre=[{', '.join(pre)}],")
-        self.emit(f"              post=[{', '.join(post)}],")
-        self.emit(f"              params=[{', '.join(pchecks)}],")
-        self.emit(f"              ret={f'({rc}, {str(fn.ret)!r})' if rc else 'None'},")
-        self.emit(f"              measure={measure})")
+        cname = f"_c_{fn.name}"
+        self.emit(f"{cname} = _rt.Contract({fn.name!r},")
+        self.emit(f"    pre=[{', '.join(pre)}],")
+        self.emit(f"    post=[{', '.join(post)}],")
+        self.emit(f"    params=[{', '.join(pchecks)}],")
+        self.emit(f"    ret={f'({rc}, {str(fn.ret)!r})' if rc else 'None'},")
+        self.emit(f"    measure={measure},")
+        self.emit(f"    argnames={tuple(p.name for p in fn.params)!r})")
         sig = ", ".join(f"{py_name(p.name)}: {self.hint(self.ref_ty(p.type))}" for p in fn.params)
         self.emit(f"def {py_name(fn.name)}({sig}) -> {self.hint(self.ref_ty(fn.ret))}:")
         with self.block():
@@ -299,13 +309,24 @@ class Gen:
             if doc:
                 body = "\n    ".join(doc)
                 self.emit(_docstring(body))
-            for p in fn.params:
-                if p.type.name == "List":
-                    self.emit(f"{py_name(p.name)} = tuple({py_name(p.name)})")
-            if fn.extern_target:
-                self.emit(f"return _rt.extern({fn.extern_target!r})({plist})")
-            elif fn.body is not None:
-                self.block_into(fn.body, RETURN)
+            self.emit(f"_vtok = {cname}.enter(({plist}{',' if len(params) == 1 else ''}))")
+            if params:
+                self.emit(f"{plist}{',' if len(params) == 1 else ''} = _vtok[0]")
+            self.emit("try:")
+            with self.block():
+                for p in fn.params:
+                    if p.type.name == "List":
+                        self.emit(f"{py_name(p.name)} = tuple({py_name(p.name)})")
+                self.exit_via = cname
+                try:
+                    if fn.extern_target:
+                        self.emit(self.ret(f"_rt.extern({fn.extern_target!r})({plist})"))
+                    elif fn.body is not None:
+                        self.block_into(fn.body, RETURN)
+                finally:
+                    self.exit_via = None
+            self.emit("finally:")
+            self.emit(f"    {cname}.leave(_vtok)")
         self.emit("")
         self.emit("")
         self.fn = fn
@@ -327,7 +348,7 @@ class Gen:
             self.stmt(s)
         if dest == RETURN:
             if not (b.stmts and isinstance(b.stmts[-1], A.Return)):
-                self.emit("return None")
+                self.emit(self.ret("None"))
         elif dest is not None:
             self.emit(f"{dest} = None")
 
@@ -345,7 +366,7 @@ class Gen:
                     else:
                         self.block_into(e.else_, dest)
             elif dest == RETURN:
-                self.emit("return None")
+                self.emit(self.ret("None"))
             elif dest is not None:
                 self.emit("else:")
                 self.emit(f"    {dest} = None")
@@ -358,7 +379,7 @@ class Gen:
             return
         code = self.expr(e)
         if dest == RETURN:
-            self.emit(f"return {code}")
+            self.emit(self.ret(code))
         elif dest is None:
             self.emit(code)
         else:
@@ -375,7 +396,7 @@ class Gen:
                 self.emit(f'{n} = _rt.refine({n}, {self.checker_for(t)}, {self.ob(s, "refine")!r}, "{t}")')
         elif isinstance(s, A.Return):
             if s.value is None:
-                self.emit("return None")
+                self.emit(self.ret("None"))
             else:
                 self.value_into(s.value, RETURN)
         elif isinstance(s, A.Assert):
@@ -504,7 +525,7 @@ class Gen:
     # ------------------------------------------------------------ expressions
     def simple(self, e: object) -> bool:
         """True if e compiles to a single Python expression (no statements needed)."""
-        if isinstance(e, (A.MatchExpr, A.BlockExpr, A.Try, A.Hole)):
+        if isinstance(e, (A.MatchExpr, A.BlockExpr, A.Try, A.Hole, A.Lambda)):
             return False
         if isinstance(e, A.IfExpr):
             ok = all(len(b.stmts) == 1 and isinstance(b.stmts[0], A.ExprStmt) and self.simple(b.stmts[0].expr)
@@ -548,6 +569,8 @@ class Gen:
             return py_name(e.id)
         if isinstance(e, A.Hole):
             return f"_rt.hole({str(e.span)!r})"
+        if isinstance(e, A.Lambda):
+            return self.lambda_(e)
         if isinstance(e, A.ListLit):
             items = [self.expr(i) for i in e.items]
             return "(" + ", ".join(items) + ("," if len(items) == 1 else "") + ")"
@@ -569,7 +592,7 @@ class Gen:
             t = self.fresh("r")
             self.emit(f"{t} = {self.expr(e.expr)}")
             self.emit(f"if isinstance({t}, Err) or {t} is NONE:")
-            self.emit(f"    return {t}")
+            self.emit(f"    {self.ret(t)}")
             return f"{t}.value"
         if isinstance(e, A.Quant):
             fn = "all" if e.kind == "forall" else "any"
@@ -578,8 +601,10 @@ class Gen:
                 return f"{fn}({self.expr(e.body)} for {py_name(e.var)} in {dom})"
             q = self.fresh("q")
             self.emit(f"def {q}({py_name(e.var)}):")
+            saved, self.exit_via = self.exit_via, None
             with self.block():
                 self.value_into(e.body, RETURN)
+            self.exit_via = saved
             return f"{fn}({q}({py_name(e.var)}) for {py_name(e.var)} in {dom})"
         if isinstance(e, A.IfExpr) and self.simple(e):
             then = self.expr(e.then.stmts[0].expr)  # type: ignore[union-attr]
@@ -639,7 +664,7 @@ class Gen:
             return f"{name}({args[0]})"
         if kind == "refine":
             return f'_rt.refine({args[0]}, _is_{name}, {self.ob(e, "refine")!r}, "{name}")'
-        if kind == "user":
+        if kind in ("user", "value"):
             return f"{py_name(name)}({', '.join(args)})"
         attr = BUILTIN_ATTR.get(name, name)
         if name == "unreachable":
@@ -648,6 +673,21 @@ class Gen:
         if obs:
             args.append(f"_ob={obs[0].id!r}")
         return f"_rt.{attr}({', '.join(args)})"
+
+    def lambda_(self, e: A.Lambda) -> str:
+        """A closure becomes a factory taking its captured values, so each closure keeps the values it
+        saw when it was made (Python closures would see later rebindings of a loop variable)."""
+        name = self.fresh("fn")
+        caps = [py_name(n) for n in self.r.captures.get(id(e), [])]
+        self.emit(f"def _make{name}({', '.join(caps)}):")
+        with self.block():
+            self.emit(f"def {name}({', '.join(py_name(p.name) for p in e.params)}):")
+            saved, self.exit_via = self.exit_via, None
+            with self.block():
+                self.block_into(e.body, RETURN)
+            self.exit_via = saved
+            self.emit(f"return {name}")
+        return f"_make{name}({', '.join(caps)})"
 
     # ------------------------------------------------------------ metadata for vow test / audit
     def meta(self) -> None:

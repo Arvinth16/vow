@@ -17,7 +17,7 @@ import z3
 
 from . import syntax as A
 from .checker import CheckResult
-from .symvals import SymList, SymStruct, SymSum, Types, Unsupported, Val, merge, sym_eq, to_python, uid
+from .symvals import SymList, SymStruct, SymSum, Types, Unsupported, Val, lower, make_solver, merge, sym_eq, to_python, uid
 from .vtypes import T, Ty
 from . import prover_builtins as PB
 
@@ -66,11 +66,12 @@ class Prover:
         self.paths = 0
         self.depth = 0
         self.loops: list[dict] = []      # per enclosing loop: {"breaks": [...], "continues": [...]}
+        self.opaque_nodes: set[int] = set()
+        self.quant_depth = 0             # > 0 while evaluating a forall/exists body
 
     # ------------------------------------------------------------ solver
     def solver(self, pc) -> z3.Solver:
-        s = z3.Solver()
-        s.set(timeout=self.timeout_ms)
+        s = make_solver(self.timeout_ms)
         s.add(*pc)
         return s
 
@@ -147,6 +148,7 @@ class Prover:
         for o in self.r.obligations:
             if o.fn == fn.name and o.id not in self.results:
                 self.results[o.id] = ObResult(o.id, o.kind, o.span.line, o.text)
+        self.types.tparams, self.types.tsubst = set(fn.tparams), {}
         try:
             if fn.body is None:
                 raise Unsupported("extern function (trusted)")
@@ -158,8 +160,8 @@ class Prover:
                 pc += facts
             self.params = dict(env)
             st = State(env, tys, tuple(pc))
-            for r in fn.requires:
-                st = State(st.env, st.tys, st.pc + (self.eval_bool(st, r, check=False),))
+            for r in fn.requires:   # each clause must be well defined (indices, divisors) given the earlier ones
+                st = State(st.env, st.tys, st.pc + (self.eval_bool(st, r, check=True),))
             if not self.feasible(st.pc):
                 proof.unsupported = "requires is unsatisfiable: every obligation holds vacuously"
             for s2, v in self.exec_block(st, fn.body):
@@ -362,7 +364,7 @@ class Prover:
                 inside = self.assume(inside, z3.And(a <= x, x < b))
             elif isinstance(a, SymList):
                 j = z3.Int(uid("k"))
-                inside = self.assume(inside, z3.Exists([j], z3.And(a.in_bounds(j), a.arr[j] == x)))
+                inside = self.assume(inside, z3.Exists([j], z3.And(a.in_bounds(j), a.arr[j] == lower(x))))
             frame = {"breaks": [], "continues": []}
             self.loops.append(frame)
             try:

@@ -6,11 +6,23 @@
 
 Vow brings the ideas behind Anthropic's [Rattle](https://github.com/anthropics/rattle) to the machine you already have. Write contracts and get proof obligations. Most are proved with z3, the rest become property tests and runtime checks, and the code compiles to plain Python in about a second.
 
-One-line install · runs on macOS and Linux · compiles to Python · Claude Code plugin + Agent Skill
+[![CI](https://github.com/Arvinth16/vow/actions/workflows/ci.yml/badge.svg)](https://github.com/Arvinth16/vow/actions/workflows/ci.yml)
+![Python 3.11–3.14](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
-<img src="docs/assets/receipt.svg" alt="vow verify receipts: a refuted division with a confirmed counterexample, a weak contract caught by mutation audit, and a fully proved function" width="860">
+One-line install · runs on macOS and Linux · compiles to plain Python · Claude Code plugin + Agent Skill · `vow port` for code you already have
+
+<img src="https://raw.githubusercontent.com/Arvinth16/vow/main/docs/assets/demo.svg" alt="vow verify on three files: a division refuted with a confirmed counterexample, a weak clamp contract caught by the mutation audit, and a fully proved function" width="900">
 
 </div>
+
+**In one minute:**
+
+- **A bug comes back as inputs, not a vibe.** `average([])` divides by zero: z3 finds `xs = []`, Vow re-runs it through the compiled code, and only then calls it a bug.
+- **Weak tests get caught too.** Vow plants bugs in your function. If your contract still accepts the broken version, the receipt prints the exact mutation it missed.
+- **Agents can't quietly cheat.** `vow lock` freezes contracts; weakening one later fails verification, deleting the lock blocks the Claude Code Stop hook, and the skill forbids both.
+- **Same answer on every machine.** Proofs run on a fixed z3 step budget, not a timer, so a verdict doesn't flip under CPU load or on a slow CI runner.
+- **Already have Python?** Put `@contract(...)` on a function and run `vow port file.py`: property tests and the mutation audit, no new language needed.
 
 ```vow
 /// Lower bound with a complete contract: the result is pinned down exactly.
@@ -60,6 +72,47 @@ Python, C and Rust were designed for people. People keep intent in their heads, 
 | **Holes.** Write `hole`; `vow check` reports the expected type and the variables in scope | The agent can build top-down without guessing. |
 | **Rust-like syntax** | Models already know the shapes, so learning cost stays low. |
 
+## New in 0.2
+
+**Generics, closures and modules**, all inside the proved fragment:
+
+```vow
+use geo::units                                   // every item of geo/units.vow; trusted by its contracts
+
+fn first[T](xs: List[T]) -> Option[T]            // proved once, for every element type
+  ensures len(xs) == 0 ==> is_none(result)
+  ensures len(xs) > 0 ==> result == Some(xs[0])
+{
+  get(xs, 0)
+}
+
+fn scale_all(xs: List[Int], k: Int) -> List[Int]
+  ensures len(result) == len(xs)                 // proved: map keeps the length
+{
+  map(xs, fn(x: Int) -> Int { x * k })           // closures are pure and capture values, never `var`s
+}
+```
+
+**`vow port` for Python you already have.** No new language, just decorators:
+
+```python
+from vow.port import contract
+
+@contract(requires=["lo <= hi"], ensures=["lo <= result <= hi"])
+def clamp(x: int, lo: int, hi: int) -> int:
+    ...
+```
+
+```console
+$ vow port stats.py
+  clamp: tests pass (200 inputs, 0 examples), audit 56% of 18 mutants killed
+      survivor line 23: `x` -> `lo` still meets the contract
+```
+
+That survivor says your contract would accept a `clamp` that returns `lo` for every in-range `x`. `vow port` generates inputs from type hints (including dataclasses), runs `examples`, plants bugs, and `--lock` stops contracts from silently getting weaker. The Stop hook checks changed `@contract` files too. Python is tested, not proved; move the core into Vow when you want proofs.
+
+**Also new:** deterministic proofs (z3 step budgets instead of timeouts), lists of structs in the prover, one Python frame per Vow call (twice the recursion depth), CI on Linux and macOS for Python 3.11–3.14, and a PyPI-ready package.
+
 ## The verification stack
 
 `vow verify app.vow` runs the whole pipeline and prints a receipt:
@@ -75,9 +128,9 @@ Python, C and Rust were designed for people. People keep intent in their heads, 
 $ vow verify examples/buggy_average.vow
   average: proved 1/2, tests FAIL
       REFUTED [average#1] line 6: divisor `len(xs)` is not zero
-        counterexample: {'xs': ()} (confirmed by running it)
-      TEST FAILURE [average#1] div: division by zero
-        minimal input: {'xs': '()'}
+        counterexample: {xs: []} (confirmed by running it)
+      TEST FAILURE [average#1] div: division by zero with {dividend: 0}
+        minimal input: {xs: []}
 VERDICT: FAIL
 
 $ vow verify examples/weak_contract.vow
@@ -96,7 +149,7 @@ uv tool install git+https://github.com/Arvinth16/vow     # or: pipx install git+
 vow verify examples/accumulate.vow
 ```
 
-**Claude Code** (skill + Stop hook that blocks "done" while any changed `.vow` file fails verification):
+**Claude Code** (skill + Stop hook that blocks "done" while any changed `.vow` file, or Python file with `@contract`s, fails verification):
 
 ```text
 /plugin marketplace add Arvinth16/vow
@@ -107,7 +160,7 @@ vow verify examples/accumulate.vow
 
 ## Using it from Python
 
-`vow build app.vow` writes `app.py`: readable Python with contracts as a decorator, refinements checked even when Python code calls in, and frozen dataclasses for structs and enums. `--standalone` inlines the ~450-line runtime, so the output has no dependencies. Set `VOW_CHECKS=0` to switch run-time checks off in hot paths after verification. With checks on, every loop invariant is evaluated on every iteration, so an O(n) invariant like `acc == sum(slice(xs, 0, i))` makes the loop O(n²) (100,000 items: 20 s with checks, 0.03 s without). Index bounds and Euclidean division stay checked either way, because they are the language's semantics. Python lists passed in are copied to tuples once per call from Python; calls between Vow functions copy nothing.
+`vow build app.vow` writes `app.py`: readable Python with contracts checked inline (one Python frame per call), refinements checked even when Python code calls in, and frozen dataclasses for structs and enums. `--standalone` inlines the ~450-line runtime, so the output has no dependencies. Set `VOW_CHECKS=0` to switch run-time checks off in hot paths after verification. With checks on, every loop invariant is evaluated on every iteration, so an O(n) invariant like `acc == sum(slice(xs, 0, i))` makes the loop O(n²) (100,000 items: 20 s with checks, 0.03 s without). Index bounds and Euclidean division stay checked either way, because they are the language's semantics. Python lists passed in are copied to tuples once per call from Python; calls between Vow functions copy nothing.
 
 Vow values are immutable, so a Vow `List` is a Python `tuple`: pass in a list or a tuple, and you get back a tuple (compare with `tuple(...)` or `list(...)`). `Option` values come back as `Some(x)` / `NONE` and `Result` values as `Ok(x)` / `Err(e)`, all importable from the generated module.
 
@@ -141,7 +194,18 @@ We asked whether Claude writes *more correct* code with Vow than without it. Eac
 | Planted bugs caught by the contracts (mutation audit) | not measured | 2,554 of 2,613 (97.7%) |
 | Final verdicts | — | 2 PASS · 23 WARN (some obligations unproved) · 0 FAIL |
 
-Reproduce: `python bench/score_all.py` (Sonnet) and `python bench/score_all.py haiku`. Specs are in `bench/tasks/`, hidden tests in `bench/hidden/`, and every solution, `.vow` source included, is in `bench/runs*/` and `bench/haiku/`.
+### Maintenance benchmark (v0.2)
+
+Contracts are supposed to pay off when code *changes*, so the second benchmark gives agents existing modules (a ledger, a booking calendar, a pricing engine, an inventory) and three change requests each that interact with old rules: fees on transfers, buffers on both sides of a booking, a discount cap before shipping, all-or-nothing reservations. Three conditions: plain Python with tests, Python with `@contract` + `vow port`, and Vow. Haiku and Sonnet, 24 agents, scored by hidden tests that check old and new behaviour.
+
+| Fully correct after 3 changes | plain | port | vow |
+|---|---|---|---|
+| Claude Haiku 5.5, 4 tasks | **4/4** | **4/4** | **4/4** |
+| Claude Sonnet 5.5, 4 tasks | **4/4** | **4/4** | **4/4** |
+
+Same honest answer: at this size, both models are at the ceiling with or without contracts, and contracts cost 1.2–1.5× the tokens. What the benchmark did do is find eight Vow bugs and gaps, including a prover false refutation for calls inside `forall`, and three cases where the tooling pushed agents toward weaker contracts. All eight are fixed in 0.2 ([details](bench/maintenance/README.md)). A benchmark that separates the conditions needs bigger code or longer change chains; that's still open, and contributions are welcome.
+
+Reproduce: `python bench/score_all.py` (Sonnet), `python bench/score_all.py haiku`, `python scripts/rebuild_bench.py --check` (all 40 Vow solutions with the current compiler), and `python bench/maintenance/score.py bench/maintenance/runs`. Specs are in `bench/tasks/`, hidden tests in `bench/hidden/`, and every solution, `.vow` source included, is in `bench/runs*/` and `bench/haiku/`.
 
 ## Red team and stress test (v0.1.3)
 
@@ -187,18 +251,19 @@ Full report: [`docs/research/reports/Verifiable LLM code techniques.md`](docs/re
 
 ## Limitations (read these)
 
-- The prover covers Int, Bool, Str (including ordering), lists of those, structs, enums, Option and Result, with recursion and mutual recursion under `decreases`. Floats, maps, nonlinear arithmetic and heavy string reasoning often come back as `unproved`; those obligations are still checked at run time and by tests.
-- Proof results depend on solver time limits. Under heavy CPU load, one benchmark solution's verdict flipped from WARN to FAIL until it was re-run alone.
+- The prover covers Int, Bool, Str (including ordering), lists of those and of flat structs, structs, enums, Option and Result, generic functions, and calls through function values (as uninterpreted functions), with recursion and mutual recursion under `decreases`. Floats, maps, lists of enums, nonlinear arithmetic, `sorted`/`filter` results and heavy string reasoning often come back as `unproved`; those obligations are still checked at run time and by tests. Closure bodies are never proved, only tested.
+- Proofs use a fixed z3 step budget, calibrated so the hardest benchmark obligation fits with room to spare. A harder obligation comes back `unproved` the same way on every machine; there is no flag to raise the budget yet.
 - Soundness rests on z3, the front end, the runtime and Python itself. Nothing is verified down to machine code; use Rattle for that.
-- No generics, closures, or modules yet. Programs are single files. Functions are not values.
+- Generics are function-level only (no generic structs or enums, no trait bounds). Modules are whole-file imports with one shared namespace. A `for` loop's invariant can't mention the loop variable; use `while`.
 - Property tests are only as strong as the contract. That is what the audit is for, but an equivalent-mutant judgement is still yours to make when the contract isn't complete.
-- Python's recursion limit applies to recursive Vow code: each Vow call uses two Python frames, so recursion deeper than about 2,000 calls raises `RecursionError`. Use a loop.
+- Python's recursion limit applies to recursive Vow code: one Python frame per Vow call, so about 990 deep under Python's default limit (about 3,990 inside `vow verify`). Use a loop for deep recursion.
+- `vow port` tests Python, it doesn't prove it. Its inputs are filtered against `requires`, so a very strict precondition can exhaust the time budget (`--timeout`), and it can't tell an equivalent mutant from a real survivor.
 - z3's string alphabet ends at U+2FFFF while Python's ends at U+10FFFF. String literals containing characters from U+20000 up are kept out of the prover (tests still cover them). A claim that depends on the alphabet's size without naming such a character could still be proved wrongly; none has been found.
-- This is a v0.1 research prototype built in one long session. The benchmark found two of its bugs (fixed in 0.1.1) and the red team found ten more (fixed in 0.1.3, listed above). Expect more.
+- This is a research prototype. The benchmarks found ten of its bugs (fixed in 0.1.1 and 0.2) and the red team found ten more (fixed in 0.1.3, listed above). Expect more, and please report them.
 
 ## Roadmap
 
-TypeScript backend · generics and closures · multi-file modules · LSP with holes · stateful property tests · a Kani/Verus backend for Rust · a `vow port` command that carries contracts into hand-written code in other languages.
+A maintenance benchmark that separates the conditions · TypeScript backend and `vow port` for TypeScript · generic structs · LSP with holes · stateful property tests · a Kani/Verus backend for Rust · a configurable proof budget.
 
 ## License
 

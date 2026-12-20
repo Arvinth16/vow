@@ -18,6 +18,7 @@ import z3
 from . import syntax as A
 from .checker import CheckResult
 from .pretty import expr as show
+from .symvals import make_solver
 
 VERSION = 1
 
@@ -107,7 +108,7 @@ def _diff(name: str, old_text: str, new_text: str, old_r: Optional[CheckResult],
         return [base]
     fo, fnew = old_r.fns[name], new_r.fns[name]
     if [(p.name, str(p.type)) for p in fo.params] != [(p.name, str(p.type)) for p in fnew.params] \
-            or str(fo.ret) != str(fnew.ret):
+            or str(fo.ret) != str(fnew.ret) or fo.tparams != fnew.tparams:
         base.detail = "signature changed; review the contract by hand"
         return [base]
     try:
@@ -121,6 +122,7 @@ def _semantic_diff(name, fo, fnew, old_r, new_r, old_text, new_text) -> list[Con
     from .prover import Prover, State
     from .symvals import to_python
     pn, po = Prover(new_r), Prover(old_r)
+    pn.types.tparams, po.types.tparams = set(fnew.tparams), set(fo.tparams)
     env, tys, facts = {}, {}, []
     for p in fnew.params:
         t = pn.types.ref(p.type)
@@ -146,13 +148,13 @@ def _semantic_diff(name, fo, fnew, old_r, new_r, old_text, new_text) -> list[Con
             vals["result"] = repr(to_python(m, res))
         return vals
 
-    s = z3.Solver(); s.set(timeout=3000)
+    s = make_solver(3000)
     s.add(*facts, req_old, z3.Not(req_new))
     if s.check() == z3.sat:
         out.append(ContractChange(name, "strengthened-requires",
                                   "the new `requires` rejects inputs the locked contract accepted",
                                   model_of(s, False), old_text, new_text))
-    s = z3.Solver(); s.set(timeout=3000)
+    s = make_solver(3000)
     s.add(*facts, *rf, req_old, req_new, ens_new, z3.Not(ens_old))
     if s.check() == z3.sat:
         out.append(ContractChange(name, "weakened-ensures",

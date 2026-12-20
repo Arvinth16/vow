@@ -176,8 +176,17 @@ class Hole:
     span: Span
 
 
+@dataclass
+class Lambda:
+    """`fn(x: Int) -> Int { x + 1 }`: a pure function value. It may read `let` bindings around it."""
+    params: list["Param"]
+    ret: TypeRef
+    body: "Block"
+    span: Span
+
+
 Expr = Union[IntLit, FloatLit, StrLit, BoolLit, UnitLit, Name, ListLit, Call, Field, Index,
-             Unary, Binary, Try, IfExpr, MatchExpr, BlockExpr, StructLit, Quant, Hole]
+             Unary, Binary, Try, IfExpr, MatchExpr, BlockExpr, StructLit, Quant, Hole, Lambda]
 
 
 # ---------------------------------------------------------------- statements
@@ -285,6 +294,8 @@ class FnDecl:
     extern_target: Optional[str]
     span: Span
     doc: str = ""
+    tparams: list[str] = field(default_factory=list)   # `fn first[T](xs: List[T]) -> Option[T]`
+    module: str = ""                                   # "" for the file being compiled, else the module path
 
 
 @dataclass
@@ -335,7 +346,14 @@ class TestDecl:
     span: Span
 
 
-Item = Union[FnDecl, StructDecl, EnumDecl, TypeDecl, ConstDecl, TestDecl]
+@dataclass
+class Use:
+    """`use geometry` or `use shapes::circle`: every item of shapes/circle.vow becomes visible."""
+    path: list[str]
+    span: Span
+
+
+Item = Union[FnDecl, StructDecl, EnumDecl, TypeDecl, ConstDecl, TestDecl, Use]
 
 
 @dataclass
@@ -345,4 +363,8 @@ class Program:
     path: str = "<input>"
 
     def fns(self) -> list[FnDecl]:
+        """This file's own functions (not those brought in with `use`): the ones verified, tested and locked."""
+        return [i for i in self.items if isinstance(i, FnDecl) and not i.module]
+
+    def all_fns(self) -> list[FnDecl]:
         return [i for i in self.items if isinstance(i, FnDecl)]

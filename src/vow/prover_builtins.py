@@ -7,19 +7,20 @@ from typing import TYPE_CHECKING
 import z3
 
 from . import syntax as A
-from .symvals import SymList, SymSum, Unsupported, Val, uid
+from .symvals import SymList, SymSum, Unsupported, Val, lift, lower, uid
 from .vtypes import Ty
 
 if TYPE_CHECKING:
     from .prover import Prover, State
 
 
-PURE_OPAQUE = {"parse_int", "parse_float", "index_of", "min_of", "max_of", "get"}
+PURE_OPAQUE = {"parse_int", "parse_float", "index_of", "min_of", "max_of", "get", "find"}
 
 
 def _flat(args: list[Val]) -> list[z3.ExprRef]:
     out: list[z3.ExprRef] = []
     for a in args:
+        a = lower(a)
         if isinstance(a, SymList):
             out += [a.arr, a.len]
         elif isinstance(a, z3.ExprRef):
@@ -108,7 +109,7 @@ def builtin(p: "Prover", st: "State", e: A.Call, name: str, a: list[Val], check:
         return [(st, xs.len if isinstance(xs, SymList) else z3.Length(xs))]
     if name == "push":
         xs, v = a
-        return [(st, SymList(z3.Store(xs.arr, xs.len, v), xs.len + 1))]
+        return [(st, SymList(z3.Store(xs.arr, xs.len, lower(v)), xs.len + 1))]
     if name == "slice":
         xs, lo, hi = a
         n = xs.len if isinstance(xs, SymList) else z3.Length(xs)
@@ -120,20 +121,20 @@ def builtin(p: "Prover", st: "State", e: A.Call, name: str, a: list[Val], check:
     if name == "set":
         xs, i, v = a
         s2 = ob(xs.in_bounds(i))
-        return [(s2, SymList(z3.Store(xs.arr, i, v), xs.len))]
+        return [(s2, SymList(z3.Store(xs.arr, i, lower(v)), xs.len))]
     if name == "get":
         xs, i = a
         if not isinstance(xs, SymList):
             raise Unsupported("get on a map")
         t = _ret_type(p, e)
-        some = make_sum(p, t, "Some", [xs.arr[i]])
+        some = make_sum(p, t, "Some", [lift(xs.arr[i])])
         return [(st, SymSum(some.key, some.variants, z3.If(xs.in_bounds(i), 0, 1), some.payloads))]
     if name == "contains":
         xs, v = a
         if not isinstance(xs, SymList):
             return [(st, z3.Contains(xs, v))]
         j = z3.Int(uid("j"))
-        return [(st, z3.Exists([j], z3.And(xs.in_bounds(j), xs.arr[j] == v)))]
+        return [(st, z3.Exists([j], z3.And(xs.in_bounds(j), xs.arr[j] == lower(v))))]
     if name == "is_sorted":
         xs = a[0]
         i, j = z3.Int(uid("i")), z3.Int(uid("j"))
@@ -159,9 +160,8 @@ def builtin(p: "Prover", st: "State", e: A.Call, name: str, a: list[Val], check:
         o, d = a
         assert isinstance(o, SymSum)
         val = o.payloads[o.variants[0]][0]
-        if not isinstance(val, z3.ExprRef) or not isinstance(d, z3.ExprRef):
-            raise Unsupported("unwrap_or of a compound value")
-        return [(st, z3.If(o.tag == 0, val, d))]
+        from .symvals import merge
+        return [(st, merge(o.tag == 0, val, d))]      # merge raises Unsupported for values it can't join
     if name == "starts_with":
         return [(st, z3.PrefixOf(a[1], a[0]))]
     if name == "ends_with":
@@ -203,5 +203,12 @@ def builtin(p: "Prover", st: "State", e: A.Call, name: str, a: list[Val], check:
         if name in ("replace", "split") and check:
             st = ob(a[1] != z3.StringVal(""))
         return [(st, v)]
+    if name in ("map", "filter") and isinstance(a[0], SymList):
+        es = p.types.sort(p.types.base(_ret_type(p, e)).args[0])
+        res = SymList(_uf(p, name + ".arr", a, z3.ArraySort(z3.IntSort(), es)), _uf(p, name + ".len", a, z3.IntSort()))
+        st = p.assume(st, res.len == a[0].len if name == "map" else z3.And(res.len >= 0, res.len <= a[0].len))
+        return [(st, res)]
+    if name == "fold":
+        return [(st, _uf(p, "fold", a, p.types.sort(_ret_type(p, e))))]
     # opaque pure builtins are consistent; effectful ones yield an unconstrained value
     return _fresh_ret(p, st, e, name, a)

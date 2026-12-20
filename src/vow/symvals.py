@@ -21,6 +21,21 @@ _ids = itertools.count()
 # of the provable fragment.
 _Z3_SAFE_MAX = 0x20000
 
+# Solver budgets are counted in z3 resource units ("rlimit"), not wall-clock time, so a verdict is the same
+# on a fast laptop, a slow CI runner and a machine under load. About 8,000 units pass per millisecond on an
+# M-series Mac; the hardest obligation in the examples and benchmarks needs 14M. The wall-clock timeout is
+# only a safety net against a solver that stops counting.
+RLIMIT_PER_MS = 8000
+_WALL_SAFETY_MS = 60000
+
+
+def make_solver(budget_ms: int = 3000) -> "z3.Solver":
+    """A z3 solver with a deterministic budget equivalent to `budget_ms` on the reference machine."""
+    s = z3.Solver()
+    s.set("rlimit", int(budget_ms * RLIMIT_PER_MS))
+    s.set("timeout", max(_WALL_SAFETY_MS, budget_ms * 20))
+    return s
+
 
 def str_val(text: str) -> "z3.SeqRef":
     """The exact z3 string for a Python string. z3.StringVal decodes `\\u{..}` escapes in its input, so
@@ -68,6 +83,29 @@ class SymSum:
 
 Val = Union[z3.ExprRef, SymStruct, SymSum, SymList, None]
 
+# Structs stored in lists are z3 datatypes (one constructor, one accessor per field). Outside lists a struct is
+# a SymStruct of field values; lift/lower convert at the boundary (indexing, storing).
+_STRUCT_SORTS: dict[str, tuple[z3.DatatypeSortRef, str, list[str]]] = {}   # sort name -> (sort, struct, fields)
+
+
+def lift(v: Val) -> Val:
+    """An array element of a struct datatype -> SymStruct; anything else unchanged."""
+    if isinstance(v, z3.DatatypeRef) and v.sort().name() in _STRUCT_SORTS:
+        sort, name, fields = _STRUCT_SORTS[v.sort().name()]
+        return SymStruct(name, {f: lift(sort.accessor(0, k)(v)) for k, f in enumerate(fields)})
+    return v
+
+
+def lower(v: Val) -> Val:
+    """A SymStruct -> the struct datatype value it stands for (for storing in an array)."""
+    if isinstance(v, SymStruct):
+        key = next((k for k, (_, n, _) in reversed(list(_STRUCT_SORTS.items())) if n == v.name), None)
+        if key is None:
+            raise Unsupported(f"struct {v.name} inside a list")
+        sort, _, fields = _STRUCT_SORTS[key]
+        return sort.constructor(0)(*[lower(v.fields[f]) for f in fields])
+    return v
+
 
 class Types:
     """Bridges Vow types to z3 sorts and fresh symbolic values."""
@@ -75,10 +113,17 @@ class Types:
     def __init__(self, r):
         self.r = r
         self.uf_cache: dict[str, z3.FuncDeclRef] = {}
+        self.tparams: set[str] = set()       # type parameters of the function being proved (opaque sorts)
+        self.tsubst: dict[str, T] = {}       # a generic callee's type parameters, while its contract is used
 
     def base(self, t: T) -> T:
         if isinstance(t, TVar):
             raise Unsupported("unresolved type")
+        hops = 0
+        while t.name in self.tsubst and self.tsubst[t.name] != t and hops < 20:
+            t, hops = self.tsubst[t.name], hops + 1
+            if isinstance(t, TVar):
+                raise Unsupported("unresolved type")
         seen = 0
         while t.name == "Nat" or t.name in self.r.refinements:
             if t.name == "Nat":
@@ -102,7 +147,23 @@ class Types:
             return z3.BoolSort()
         if b.name == "Str":
             return z3.StringSort()
+        if b.name in self.tparams and not b.args:
+            return z3.DeclareSort(f"vow.{b.name}")     # nothing is known about T but equality
+        if b.name == "Fn":
+            return z3.DeclareSort(f"vow.{b}")          # function values are opaque
+        if b.name in self.r.structs and not b.args:
+            return self.struct_sort(b.name)
         raise Unsupported(f"values of type {t} inside lists or quantifiers")
+
+    def struct_sort(self, name: str) -> z3.SortRef:
+        sd = self.r.structs[name]
+        fsorts = [self.sort(self.ref(f.type)) for f in sd.fields]     # Unsupported for list/sum fields
+        key = f"vow.struct.{name}({','.join(str(s) for s in fsorts)})"
+        if key not in _STRUCT_SORTS:
+            dt = z3.Datatype(key)
+            dt.declare(f"mk.{name}", *[(f"{name}.{f.name}", s) for f, s in zip(sd.fields, fsorts)])
+            _STRUCT_SORTS[key] = (dt.create(), name, [f.name for f in sd.fields])
+        return _STRUCT_SORTS[key][0]
 
     def variants(self, b: Ty) -> list[tuple[str, list[T]]]:
         if b.name == "Option":
@@ -120,7 +181,7 @@ class Types:
             return None, facts
         if b.name == "Float" or b.name == "Map":
             raise Unsupported(f"{b.name} values")
-        if b.name in ("Int", "Bool", "Str"):
+        if b.name in ("Int", "Bool", "Str", "Fn") or (b.name in self.tparams and not b.args):
             v = z3.Const(uid(name), self.sort(b))
         elif b.name == "List":
             es = self.sort(b.args[0])
@@ -196,6 +257,10 @@ def merge(c: z3.BoolRef, a: Val, b: Val) -> Val:
 
 def to_python(model: z3.ModelRef, v: Val) -> Optional[object]:
     """Concrete Python value for simple symbolic values (None if not representable)."""
+    if isinstance(v, z3.ExprRef) and v.sort().kind() == z3.Z3_UNINTERPRETED_SORT:
+        if v.sort().name().startswith("vow.Fn"):
+            return None                    # a function value: no concrete function to run
+        return str(model.eval(v, model_completion=True))   # a value of a type parameter: any distinct value
     if isinstance(v, z3.ArithRef):
         val = model.eval(v, model_completion=True)
         return val.as_long() if z3.is_int_value(val) else None

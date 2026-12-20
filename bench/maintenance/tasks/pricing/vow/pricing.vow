@@ -1,0 +1,61 @@
+/// Cart pricing in cents. See SPEC.md.
+/// Errors are Err("line") and Err("code"), checked in that order.
+struct Line {
+  unit_cents: Int,
+  qty: Int,
+}
+
+fn valid_lines(lines: List[Line]) -> Bool
+  ensures result == (forall i in range(0, len(lines)): lines[i].unit_cents >= 0 && lines[i].qty > 0)
+{
+  var i = 0
+  while i < len(lines)
+    invariant 0 <= i && i <= len(lines)
+    invariant forall j in range(0, i): lines[j].unit_cents >= 0 && lines[j].qty > 0
+    decreases len(lines) - i
+  {
+    if lines[i].unit_cents < 0 || lines[i].qty <= 0 {
+      return false
+    }
+    i += 1
+  }
+  true
+}
+
+fn subtotal(lines: List[Line]) -> Int
+  requires forall i in range(0, len(lines)): lines[i].unit_cents >= 0 && lines[i].qty > 0
+  ensures result >= 0
+{
+  var acc = 0
+  var i = 0
+  while i < len(lines)
+    invariant 0 <= i && i <= len(lines) && acc >= 0
+    decreases len(lines) - i
+  {
+    acc += lines[i].unit_cents * lines[i].qty
+    i += 1
+  }
+  acc
+}
+
+fn total(lines: List[Line], code: Str) -> Result[Int, Str]
+  ensures !valid_lines(lines) ==> result == Err("line")
+  ensures valid_lines(lines) && code != "" && code != "TEN" ==> result == Err("code")
+  ensures valid_lines(lines) && code == "" ==> result == Ok(subtotal(lines))
+  ensures valid_lines(lines) && code == "TEN" ==> result == Ok(subtotal(lines) - subtotal(lines) * 10 / 100)
+  example total([Line { unit_cents: 250, qty: 2 }, Line { unit_cents: 99, qty: 1 }], "") == Ok(599)
+  example total([Line { unit_cents: 999, qty: 1 }], "TEN") == Ok(900)
+  example total([Line { unit_cents: -1, qty: 1 }], "") == Err("line")
+  example total([Line { unit_cents: 1, qty: 0 }], "SAVE") == Err("line")
+  example total([Line { unit_cents: 1, qty: 1 }], "SAVE") == Err("code")
+{
+  if !valid_lines(lines) {
+    return Err("line")
+  }
+  if code != "" && code != "TEN" {
+    return Err("code")
+  }
+  let sub = subtotal(lines)
+  let discount = if code == "TEN" { sub * 10 / 100 } else { 0 }
+  Ok(sub - discount)
+}
