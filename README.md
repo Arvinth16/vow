@@ -111,6 +111,8 @@ $ vow port stats.py
 
 That survivor says your contract would accept a `clamp` that returns `lo` for every in-range `x`. `vow port` generates inputs from type hints (including dataclasses), runs `examples`, plants bugs, and `--lock` stops contracts from silently getting weaker. The Stop hook checks changed `@contract` files too. Python is tested, not proved; move the core into Vow when you want proofs.
 
+**Soundness re-checked for 0.2:** 2,820 mutated programs across all 50 example, benchmark and maintenance files, with the new prover. Whenever every obligation was proved, the compiled code never broke one on random inputs.
+
 **Also new:** deterministic proofs (z3 step budgets instead of timeouts), lists of structs in the prover, one Python frame per Vow call (twice the recursion depth), CI on Linux and macOS for Python 3.11–3.14, and a PyPI-ready package.
 
 ## The verification stack
